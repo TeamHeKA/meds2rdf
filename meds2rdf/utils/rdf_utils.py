@@ -2,6 +2,7 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from pyshacl import validate
 from rdflib import PROV, RDF, Graph, Literal, URIRef
@@ -33,8 +34,6 @@ def to_literal(value, dtype):
 
 NT_IRI_REGEX = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\s<>\"{}|^`\\]+$")
 
-SAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
-
 # characters that may not appear in an N-Triples IRIREF (percent-encoded when found)
 IRI_UNSAFE = re.compile(r'[\x00-\x20<>"{}|^`\\]')
 
@@ -48,11 +47,22 @@ def is_valid_nt_iri(iri: str) -> bool:
     return bool(NT_IRI_REGEX.match(iri))
 
 
+def encode_code(code_str: str) -> str:
+    """Injective, IRI-safe local name for a MEDS code.
+
+    The MEDS separator ``//`` becomes ``/``; every other character outside the
+    URI unreserved set (``A-Z a-z 0-9 - . _ ~``), including a single ``/``, is
+    percent-encoded as UTF-8. Distinct codes therefore always get distinct
+    names (``LAB//Hämoglobin`` and ``LAB//Hömoglobin``, or ``A B`` and ``A_B``).
+    """
+    return "/".join(quote(part, safe="-._~") for part in code_str.split("//"))
+
+
 def generate_code_uri(code_str: str, external=False):
     if external:
         return curie_to_uri(code_str)
 
-    return URIRef(MEDS_INSTANCES[f"code/{SAFE_CHARS.sub('_', code_str.replace('//', '_'))}"])
+    return URIRef(MEDS_INSTANCES[f"code/{encode_code(code_str)}"])
 
 
 def generate_code(
@@ -95,7 +105,7 @@ def curie_to_uri(
     if is_valid_nt_iri(curie):
         return URIRef(curie)
 
-    return URIRef(MEDS_INSTANCES[f"code/{SAFE_CHARS.sub('_', curie)}"])
+    return URIRef(MEDS_INSTANCES[f"code/{encode_code(curie)}"])
 
 
 def sanitize_text(s: str, mode: str = "escape_newlines") -> str:

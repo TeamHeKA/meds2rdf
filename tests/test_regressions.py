@@ -13,7 +13,7 @@ from meds2rdf.mapping.event_mapper import map_event_df
 from meds2rdf.mapping.label_mapper import map_label_df
 from meds2rdf.mapping.metadata_mapper import map_dataset_metadata_df
 from meds2rdf.namespace import MEDS, MEDS_INSTANCES
-from meds2rdf.utils.rdf_utils import curie_to_uri
+from meds2rdf.utils.rdf_utils import curie_to_uri, generate_code_uri, is_valid_nt_iri
 
 TRICKY = [
     "Normal <3 Seconds",
@@ -138,3 +138,12 @@ def test_nt_sink_rotation_leaves_no_empty_file(tmp_path):
     parts = sorted(tmp_path.iterdir())
     assert [p.name for p in parts] == ["part-00000.nt.gz", "part-00001.nt.gz"]
     assert all(len(gzip.open(p, "rt").read().splitlines()) == 2 for p in parts)
+
+
+def test_distinct_codes_get_distinct_iris():
+    codes = ["LAB//Hämoglobin", "LAB//Hömoglobin", "A B", "A_B", "A/B", "A//B", "A///B", "A////B"]
+    uris = [generate_code_uri(c) for c in codes]
+    assert len(set(uris)) == len(codes)
+    assert all(is_valid_nt_iri(str(u)) for u in uris)
+    assert generate_code_uri("LAB//GLUCOSE") == URIRef(MEDS_INSTANCES["code/LAB/GLUCOSE"])
+    assert generate_code_uri("MEDS_BIRTH") == URIRef(MEDS_INSTANCES["code/MEDS_BIRTH"])
