@@ -1,0 +1,77 @@
+import gzip
+import subprocess
+import sys
+
+import polars as pl
+import pytest
+from rdflib import RDF, Graph
+
+from meds2rdf.cli import main
+from meds2rdf.namespace import MEDS
+
+
+def _write_meds(root, labels=True):
+    (root / "data").mkdir(parents=True)
+    (root / "metadata").mkdir()
+    pl.DataFrame({"subject_id": [1, 2], "code": ["LAB//A", "LAB//B"]}).write_parquet(
+        root / "data" / "0.parquet"
+    )
+    pl.DataFrame({"code": ["LAB//A"], "description": ["a"]}).write_parquet(
+        root / "metadata" / "codes.parquet"
+    )
+    pl.DataFrame({"subject_id": [1, 2], "split": ["train", "held_out"]}).write_parquet(
+        root / "metadata" / "subject_splits.parquet"
+    )
+    if labels:
+        (root / "labels" / "task").mkdir(parents=True)
+        pl.DataFrame({"subject_id": [1], "boolean_value": [True]}).write_parquet(
+            root / "labels" / "task" / "0.parquet"
+        )
+
+
+def _graph(out):
+    g = Graph()
+    for part in sorted(out.glob("part-*.nt*")):
+        opener = gzip.open if part.suffix == ".gz" else open
+        g.parse(data=opener(part, "rt").read(), format="nt")
+    return g
+
+
+def test_cli_exports_every_part_found(tmp_path):
+    _write_meds(tmp_path / "meds", labels=False)  # no labels folder, no dataset.json
+    assert main([str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "-m", "full"]) == 0
+    g = _graph(tmp_path / "out")
+    assert len(set(g.subjects(RDF.type, MEDS.Event))) == 2
+    assert len(set(g.subjects(RDF.type, MEDS.SubjectSplit))) == 3
+    assert (None, MEDS.codeDescription, None) in g
+    assert (None, MEDS.hasLabA, None) in g
+
+
+def test_cli_schema_selection_and_plain_nt(tmp_path):
+    _write_meds(tmp_path / "meds")
+    args = [str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "--no-gzip"]
+    assert main([*args, "--schemas", "labels"]) == 0
+    g = _graph(tmp_path / "out")
+    assert [p.suffix for p in (tmp_path / "out").iterdir()] == [".nt"]
+    assert (None, RDF.type, MEDS.LabelSample) in g
+    assert (None, RDF.type, MEDS.SubjectSplit) not in g
+
+
+def test_cli_reports_missing_requested_part(tmp_path, capsys):
+    _write_meds(tmp_path / "meds")
+    code = main([str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "-s", "metadata"])
+    assert code == 1
+    assert "dataset.json" in capsys.readouterr().err
+
+
+def test_cli_rejects_a_folder_without_data(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        main([str(tmp_path), "-o", str(tmp_path / "out")])
+    assert exc.value.code == 2
+
+
+def test_python_dash_m_entry_point():
+    result = subprocess.run(
+        [sys.executable, "-m", "meds2rdf", "--help"], capture_output=True, text=True, check=True
+    )
+    assert "MEDS_ROOT" in result.stdout

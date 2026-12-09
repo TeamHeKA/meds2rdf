@@ -166,13 +166,13 @@ The conversion API is centered around a `MedsRDFConverter`, a `TripleSink`, and 
 ```python
 from meds2rdf.config import Config, MEDSSchema, SemanticMode
 from meds2rdf.converter import MedsRDFConverter
-from meds2rdf.sinks.ntriples_sink import NTriplesSink
+from meds2rdf.sinks import NTriplesSink
 
 from pathlib import Path
 
 
 sink = NTriplesSink(
-    Path("output/meds.nt.gz"),
+    Path("output/"),  # folder of part-00000.nt.gz, part-00001.nt.gz, ...
     batch_size=100_000,
     gzip_mode=True,
 )
@@ -191,7 +191,38 @@ converter.convert(
 )
 ```
 
-The converter closes the sink when conversion completes.
+The converter closes the sink when conversion completes, also when it fails.
+
+---
+
+## Command line
+
+Installing the package also installs a `meds2rdf` command (also available as `python -m meds2rdf`):
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/
+```
+
+This writes gzip-compressed N-Triples files (`output/part-00000.nt.gz`, ...). Events in
+`data/` are always exported; by default every other part found in the dataset is exported
+too (`metadata/dataset.json`, `metadata/codes.parquet`, `metadata/subject_splits.parquet`,
+`labels/`).
+
+```bash
+# FULL semantic mode, only codes and splits besides the events, plain .nt files
+meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --no-gzip
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-o, --output DIR` | output folder; part files already there are replaced |
+| `-s, --schemas ...` | `metadata`, `codes`, `splits`, `labels`, `all` or `none` (default: every part found) |
+| `-m, --mode` | `base` (default), `partial` or `full` |
+| `--no-gzip` | write `.nt` instead of `.nt.gz` |
+| `--batch-size N` | rows mapped per batch (default 256,000) |
+| `-q, --quiet` | hide progress bars |
+
+A part requested with `--schemas` but missing from the dataset is an error (exit code 1).
 
 ---
 

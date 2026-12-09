@@ -21,6 +21,9 @@ dependencies = [
   "pyarrow>=25.0.1"
 ]
 
+[project.scripts]
+meds2rdf = "meds2rdf.cli:main"
+
 # Optional development dependencies
 [project.optional-dependencies]
 dev = [

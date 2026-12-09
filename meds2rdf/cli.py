@@ -1,0 +1,137 @@
+"""Command-line interface: ``meds2rdf MEDS_ROOT -o OUTPUT_DIR``."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from .config import Config, MEDSSchema, SemanticMode
+
+# CLI name -> schema, and the file or folder of a MEDS dataset it is read from
+SCHEMAS: dict[str, tuple[MEDSSchema, str]] = {
+    "metadata": (MEDSSchema.DATASET_METADATA, "metadata/dataset.json"),
+    "codes": (MEDSSchema.CODES, "metadata/codes.parquet"),
+    "splits": (MEDSSchema.SPLITS, "metadata/subject_splits.parquet"),
+    "labels": (MEDSSchema.LABELS, "labels"),
+}
+
+
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("meds2rdf")
+    except PackageNotFoundError:
+        return "unknown"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    default_batch = Config().batch_size
+    parser = argparse.ArgumentParser(
+        prog="meds2rdf",
+        description=(
+            "Convert a MEDS dataset into RDF (N-Triples) with the MEDS ontology. "
+            "Events in MEDS_ROOT/data are always exported; the other parts are "
+            "chosen with --schemas."
+        ),
+        epilog=(
+            "example: meds2rdf /data/MEDS_cohort -o graph/ --mode full "
+            "--schemas metadata codes splits"
+        ),
+    )
+    parser.add_argument("meds_root", type=Path, metavar="MEDS_ROOT", help="MEDS dataset folder")
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        metavar="OUTPUT_DIR",
+        help="folder for the part-NNNNN.nt[.gz] files (part files already there are replaced)",
+    )
+    parser.add_argument(
+        "-s",
+        "--schemas",
+        nargs="+",
+        choices=[*SCHEMAS, "all", "none"],
+        metavar="SCHEMA",
+        help=(
+            "parts to export besides the events: metadata, codes, splits, labels, "
+            "all or none (default: every part found in MEDS_ROOT)"
+        ),
+    )
+    parser.add_argument(
+        "-m",
+        "--mode",
+        choices=[m.name.lower() for m in SemanticMode],
+        default=SemanticMode.BASE.name.lower(),
+        help="how events are linked to subjects (default: base)",
+    )
+    parser.add_argument(
+        "--no-gzip", action="store_true", help="write plain .nt files instead of .nt.gz"
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=default_batch,
+        metavar="N",
+        help=f"rows mapped per batch (default: {default_batch:_})",
+    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="hide progress bars")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
+    return parser
+
+
+def _schemas(names: list[str] | None, meds_root: Path) -> set[MEDSSchema]:
+    if names is None:  # every part present in the dataset
+        return {schema for schema, path in SCHEMAS.values() if (meds_root / path).exists()}
+    if "none" in names:
+        return set()
+    if "all" in names:
+        return MEDSSchema.all()
+    return {SCHEMAS[name][0] for name in names}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.batch_size < 1:
+        parser.error("--batch-size must be at least 1")
+    if not (args.meds_root / "data").is_dir():
+        parser.error(f"{args.meds_root} is not a MEDS dataset: no data/ folder")
+    if args.quiet:
+        os.environ["TQDM_DISABLE"] = "1"
+
+    # imported here so that --help and --version stay fast
+    from .converter import MedsRDFConverter
+    from .sinks import NTriplesSink
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+    cfg = Config(
+        schemas=_schemas(args.schemas, args.meds_root),
+        batch_size=args.batch_size,
+        mode=SemanticMode[args.mode.upper()],
+    )
+    sink = NTriplesSink(args.output, batch_size=args.batch_size, gzip_mode=not args.no_gzip)
+    try:
+        MedsRDFConverter(args.meds_root).convert(sink=sink, cfg=cfg)
+    except (FileNotFoundError, ValueError) as err:
+        print(f"meds2rdf: error: {err}", file=sys.stderr)
+        return 1
+
+    if not args.quiet:
+        parts = sorted(p.name for p in args.output.glob("part-*.nt*"))
+        exported = ", ".join(sorted(s.name.lower() for s in cfg.schemas)) or "none"
+        print(
+            f"Wrote {len(parts)} file(s) to {args.output} (mode: {args.mode}; events + {exported})",
+            file=sys.stderr,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
