@@ -147,3 +147,11 @@ def test_distinct_codes_get_distinct_iris():
     assert all(is_valid_nt_iri(str(u)) for u in uris)
     assert generate_code_uri("LAB//GLUCOSE") == URIRef(MEDS_INSTANCES["code/LAB/GLUCOSE"])
     assert generate_code_uri("MEDS_BIRTH") == URIRef(MEDS_INSTANCES["code/MEDS_BIRTH"])
+
+
+def test_meds_style_external_code_has_no_double_slash():
+    expected = URIRef("http://purl.bioontology.org/ontology/ICD10CM/E11.9")
+    assert curie_to_uri("ICD10CM//E11.9") == expected
+    assert curie_to_uri("ICD10CM/E11.9") == expected
+    assert curie_to_uri("ICD10CM:E11.9") == expected
+    assert curie_to_uri("http://example.org/a//b") == URIRef("http://example.org/a//b")

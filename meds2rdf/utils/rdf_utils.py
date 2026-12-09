@@ -88,13 +88,13 @@ def curie_to_uri(
     prefix_map: Mapping[str, str] = PREFIX_MAP_BIOPORTAL,
 ) -> URIRef:
     """
-    Convert a CURIE (e.g. 'LOINC:2347-3') or prefix-path
-    (e.g. 'LOINC/2347-3') to a full URI.
+    Convert a CURIE (e.g. 'LOINC:2347-3'), a prefix-path (e.g. 'LOINC/2347-3')
+    or a MEDS-style code (e.g. 'LOINC//2347-3') to a full URI.
 
     If the prefix is not found, the input is assumed to already
     be a full URI and is returned as-is.
     """
-    for sep in (":", "/"):
+    for sep in ("//", ":", "/"):
         if sep in curie:
             prefix, local = curie.split(sep, 1)
             prefix = prefix.upper()
