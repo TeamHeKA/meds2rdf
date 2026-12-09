@@ -199,3 +199,23 @@ def test_special_doubles_use_xsd_lexical_forms(value, lexical):
     expected = Literal(lexical, datatype=XSD.double)
     assert any(p == MEDS.numericValue and o.n3() == expected.n3() for _, p, o in event)
     assert any(p == MEDS.floatValue and o.n3() == expected.n3() for _, p, o in label)
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("s3://bucket/meds/", URIRef("s3://bucket/meds/")),
+        ("https://x.org/my data", URIRef("https://x.org/my%20data")),
+        ("/data/my dataset", Literal("/data/my dataset", datatype=XSD.anyURI)),
+        ("relative/dir", Literal("relative/dir", datatype=XSD.anyURI)),
+    ],
+)
+def test_distribution_location_is_valid_n_triples(tmp_path, location, expected):
+    uri = URIRef(MEDS_INSTANCES["dataset_metadata/x"])
+    df = pl.DataFrame({"location_uri": [location], "description_uri": [location]})
+    triples = list(map_dataset_metadata_df(df, 0, uri))
+    assert sum(1 for _, _, o in triples if o == expected) == 2
+    sink = NTriplesSink(tmp_path, gzip_mode=False)
+    sink.add_many(triples)
+    sink.close()
+    Graph().parse(tmp_path / "part-00000.nt", format="nt")

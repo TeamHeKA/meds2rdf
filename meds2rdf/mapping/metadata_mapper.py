@@ -7,7 +7,7 @@ from rdflib.namespace import DCAT, PROV, RDF, RDFS, XSD
 from rdflib.namespace import DCTERMS as DCT
 
 from ..namespace import MEDS, MEDS_INSTANCES
-from ..utils.rdf_utils import _encode_iri_chars, to_literal
+from ..utils.rdf_utils import _encode_iri_chars, is_valid_nt_iri, to_literal
 
 
 def _first(d: dict, key: str):
@@ -16,6 +16,19 @@ def _first(d: dict, key: str):
     if col is None or col.len() == 0:
         return None
     return col[0]
+
+
+def _iri_or_literal(value) -> URIRef | Literal:
+    """An absolute IRI as a URIRef (illegal characters percent-encoded), anything
+    else (a local path, a relative reference) as an xsd:anyURI literal.
+
+    rdflib only warns when given an invalid IRI, and the N-Triples sink then fails
+    on it, so the value is checked here.
+    """
+    text = str(value)
+    if is_valid_nt_iri(iri := _encode_iri_chars(text)):
+        return URIRef(iri)
+    return to_literal(text, XSD.anyURI)
 
 
 # Mapping for simple literal properties (dataset-level)
@@ -78,20 +91,12 @@ def map_dataset_metadata_df(
         yield (dataset_uri, DCT.license, license_uri)
 
     # ---- Distribution ----
-    if _first(_dict, "location_uri") is not None:
-        location = _dict["location_uri"]
+    if (location := _first(_dict, "location_uri")) is not None:
         dist_uri = URIRef(MEDS_INSTANCES[f"distribution/{uuid.uuid4()}"])
         yield (dist_uri, RDF.type, DCAT.Distribution)
-        try:
-            yield (dist_uri, DCAT.downloadURL, URIRef(location[0]))
-        except Exception:
-            yield (dist_uri, DCAT.downloadURL, to_literal(location[0], XSD.anyURI))
-        if _first(_dict, "description_uri") is not None:
-            description = _dict["description_uri"]
-            try:
-                yield (dist_uri, DCAT.accessURL, URIRef(description[0]))
-            except Exception:
-                yield (dist_uri, DCAT.accessURL, to_literal(description[0], XSD.anyURI))
+        yield (dist_uri, DCAT.downloadURL, _iri_or_literal(location))
+        if (description := _first(_dict, "description_uri")) is not None:
+            yield (dist_uri, DCAT.accessURL, _iri_or_literal(description))
         yield (dataset_uri, DCAT.distribution, dist_uri)
 
     # ---- ETL activity ----
