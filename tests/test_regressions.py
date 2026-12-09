@@ -155,3 +155,35 @@ def test_meds_style_external_code_has_no_double_slash():
     assert curie_to_uri("ICD10CM/E11.9") == expected
     assert curie_to_uri("ICD10CM:E11.9") == expected
     assert curie_to_uri("http://example.org/a//b") == URIRef("http://example.org/a//b")
+
+
+def _code_predicates(codes, mode):
+    skip = {MEDS.hasSubject, MEDS.hasCode}
+    return [
+        p
+        for s, p, _ in map_event_df(_events(codes), 0, mode=mode)
+        if "/subject/" in str(s)
+        and p.startswith(str(MEDS))
+        and p not in skip
+        and p != MEDS.subjectId
+    ]
+
+
+def test_full_mode_predicates_are_valid_and_case_sensitive(tmp_path):
+    codes = ["LAB//pH #2", "MED//50% dextrose", "lab//Glucose", "LAB//Glucose", "LAB//GLUCOSE"]
+    preds = _code_predicates([*codes, "X//[a]{b}"], SemanticMode.FULL)
+    assert len(preds) == len(set(preds)) == len(codes) + 1
+    assert MEDS.hasLabGlucose in preds  # all-caps codes keep the readable name
+    assert all(str(p).count("#") == 1 and is_valid_nt_iri(str(p)) for p in preds)
+    assert any(str(p).startswith(str(MEDS) + "hasLabPh%232_") for p in preds)
+    sink = NTriplesSink(tmp_path, gzip_mode=False)
+    sink.add_many(map_event_df(_events(codes), 0, mode=SemanticMode.FULL))
+    sink.close()
+    Graph().parse(tmp_path / "part-00000.nt", format="nt")  # must be valid N-Triples
+
+
+def test_partial_mode_predicate_uses_code_vocabulary():
+    preds = _code_predicates(["LAB//1", "LAB//2", "lab//3", "ENTRY_MODE//6"], SemanticMode.PARTIAL)
+    assert preds[0] == preds[1] == MEDS.hasLab
+    assert preds[2].startswith(str(MEDS) + "hasLab_")
+    assert preds[3] == MEDS.hasEntryMode

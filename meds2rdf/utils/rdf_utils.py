@@ -1,3 +1,4 @@
+import hashlib
 import re
 from collections.abc import Mapping
 from datetime import datetime
@@ -41,6 +42,34 @@ IRI_UNSAFE = re.compile(r'[\x00-\x20<>"{}|^`\\]')
 def _encode_iri_chars(s: str) -> str:
     """Percent-encode only the characters that are illegal in an IRI."""
     return IRI_UNSAFE.sub(lambda m: "".join(f"%{b:02X}" for b in m.group().encode("utf-8")), s)
+
+
+# characters not allowed in an IRI fragment, plus '%' so that no false escape appears
+_FRAGMENT_UNSAFE = re.compile(r'[\x00-\x20<>"{}|^`\\#%\[\]]')
+
+# word separators of a code when it becomes a predicate name
+_PREDICATE_SEPARATORS = re.compile(r"[\s_]+|//")
+
+
+def code_predicate_name(code_str: str) -> str:
+    """Local name of the subject -> event predicate of a code (PARTIAL/FULL modes).
+
+    The words between separators (``//``, ``_``, whitespace) are joined in camel
+    case: ``ENTRY_MODE//6`` gives ``hasEntryMode6``. Camel case loses the letter
+    case of a word, so when the code has lower-case letters (``LAB//Glucose``) an
+    8-hex suffix from its SHA-1 is added (``hasLabGlucose_1a2b3c4d``); codes that
+    differ only in case (``LAB//GLUCOSE``) never share a predicate. Characters not
+    allowed in an IRI fragment (``#``, ``%``, ``<``, ...) are percent-encoded.
+    Codes that differ only in their separators (``A_B``, ``A B``, ``A//B``) share
+    a predicate.
+    """
+    words = [w for w in _PREDICATE_SEPARATORS.split(code_str) if w]
+    name = "has" + "".join(w.capitalize() for w in words)
+    if any(c.islower() for c in code_str):
+        name += "_" + hashlib.sha1(code_str.encode("utf-8")).hexdigest()[:8]
+    return _FRAGMENT_UNSAFE.sub(
+        lambda m: "".join(f"%{b:02X}" for b in m.group().encode("utf-8")), name
+    )
 
 
 def is_valid_nt_iri(iri: str) -> bool:

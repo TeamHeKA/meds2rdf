@@ -7,7 +7,7 @@ from rdflib.namespace import PROV, RDF, XSD
 from meds2rdf.config import SemanticMode
 
 from ..namespace import MEDS, MEDS_INSTANCES
-from ..utils.rdf_utils import generate_code, sanitize_text, to_camel_case
+from ..utils.rdf_utils import code_predicate_name, generate_code
 
 
 def map_event_df(
@@ -29,6 +29,7 @@ def map_event_df(
     # ---- Caches (major performance wins at scale) ----
     seen_subjects: set = set()
     code_cache: dict = {}
+    predicate_cache: dict = {}
 
     # ---- Row streaming iteration (no Python list materialization) ----
     for i, row in enumerate(df.iter_rows()):
@@ -51,29 +52,12 @@ def map_event_df(
         yield (event_uri, RDF.type, MEDS.Event)
         yield (event_uri, MEDS.hasSubject, subject_uri)
 
-        # Only used to derive predicate local names (PARTIAL/FULL, unchanged);
-        # literals keep the original code string.
-        event_code_rel = sanitize_text(str(code_str))
-
-        match mode:
-            case SemanticMode.BASE:
-                pass
-
-            case SemanticMode.PARTIAL:
-                p_code = to_camel_case(f"has_{event_code_rel.split('//')[0]}")
-                yield (
-                    subject_uri,
-                    MEDS[p_code],
-                    event_uri,
-                )
-
-            case SemanticMode.FULL:
-                p_code = to_camel_case(f"has_{event_code_rel.replace('//', '_')}")
-                yield (
-                    subject_uri,
-                    MEDS[p_code],
-                    event_uri,
-                )
+        if mode in (SemanticMode.PARTIAL, SemanticMode.FULL):
+            if (predicate := predicate_cache.get(code_str)) is None:
+                # PARTIAL keeps the code's first part (its vocabulary), FULL the whole code
+                part = str(code_str) if mode is SemanticMode.FULL else str(code_str).split("//")[0]
+                predicate = predicate_cache[code_str] = MEDS[code_predicate_name(part)]
+            yield (subject_uri, predicate, event_uri)
 
         # ---- Code literal ----
         yield (
