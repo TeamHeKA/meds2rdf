@@ -237,3 +237,16 @@ def test_nt_sink_removes_part_files_of_an_earlier_run(tmp_path):
         "part-00000.nt",
         "part-00001.nt",
     ]
+
+
+def test_converter_closes_the_sink_when_conversion_fails(tmp_path):
+    _write_meds(tmp_path / "meds")  # no metadata/codes.parquet
+    with pytest.raises(FileNotFoundError):
+        MedsRDFConverter(tmp_path / "meds").convert(
+            NTriplesSink(tmp_path / "out", gzip_mode=True), Config(schemas={MEDSSchema.CODES})
+        )
+    # the events written before the failure are flushed into a complete gzip file
+    g = Graph().parse(
+        data=gzip.open(tmp_path / "out" / "part-00000.nt.gz", "rt").read(), format="nt"
+    )
+    assert len(set(g.subjects(RDF.type, MEDS.Event))) == 2

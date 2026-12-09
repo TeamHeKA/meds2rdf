@@ -36,9 +36,8 @@ class MedsRDFConverter:
 
     Example
     -------
-    >>> from meds2rdf.sinks.ntriples_sink import NTriplesSink
-    >>> from meds2rdf.config import Config, MEDSSchema
-    >>> sink = NTriplesSink(Path("out/events.nt.gz"), batch_size=100_000, gzip_mode=True)
+    >>> from meds2rdf import Config, MedsRDFConverter, MEDSSchema, NTriplesSink
+    >>> sink = NTriplesSink(Path("out/"), batch_size=100_000, gzip_mode=True)
     >>> cfg = Config(schemas={MEDSSchema.DATASET_METADATA, MEDSSchema.LABELS}, batch_size=100_000)
     >>> conv = MedsRDFConverter("/path/to/meds")
     >>> conv.convert(sink=sink, cfg=cfg)
@@ -59,8 +58,9 @@ class MedsRDFConverter:
         ----------
         sink:
             A `TripleSink` implementation that will persist or stream triples.
-            The caller is responsible for creating and closing the sink; the
-            converter will call `sink.close()` after export completes.
+            The caller creates the sink; the converter closes it when the
+            export ends, also when it fails, so the triples written so far
+            are flushed and files are closed.
         cfg:
             Export configuration. Use `cfg.schemas` to control which artifacts
             are exported and `cfg.batch_size` to control batch sizing.
@@ -70,7 +70,12 @@ class MedsRDFConverter:
         FileNotFoundError:
             If required source files referenced by the mapping functions are missing.
         """
+        try:
+            self._convert(sink, cfg)
+        finally:
+            sink.close()
 
+    def _convert(self, sink: TripleSink, cfg: Config) -> None:
         dataset_uri: URIRef | None = None
 
         # 1. Dataset metadata
@@ -136,5 +141,3 @@ class MedsRDFConverter:
                 batch_size=cfg.batch_size,
                 sink=sink,
             )
-
-        sink.close()
