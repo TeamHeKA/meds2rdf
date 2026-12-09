@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -11,6 +12,10 @@ from meds2rdf.sinks.base import Triple, TripleSink
 
 # ECHAR escapes required inside an N-Triples STRING_LITERAL_QUOTE
 _NT_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r"})
+
+
+# part files written by this sink, compressed or not
+_PART_FILE = re.compile(r"part-\d{5}\.nt(\.gz)?")
 
 
 def _nt(term) -> str:
@@ -61,6 +66,9 @@ class NTriplesSink(TripleSink):
     * The sink uses `node.n3()` to serialize rdflib terms so that Literals,
       base URIs and language/datatype information are preserved.
     * The sink will create parent directories of `path` automatically.
+    * Part files of an earlier run in `output_dir` (``part-NNNNN.nt`` and
+      ``part-NNNNN.nt.gz``) are deleted when the sink is created, so a re-run
+      with less output does not leave stale parts behind. Other files are kept.
     """
 
     def __init__(
@@ -80,6 +88,10 @@ class NTriplesSink(TripleSink):
         self._file_index = 0
         self._triples_in_current_file = 0
         self._file = None
+
+        for stale in self.output_dir.iterdir():
+            if stale.is_file() and _PART_FILE.fullmatch(stale.name):
+                stale.unlink()
 
         self._open_new_file()
 

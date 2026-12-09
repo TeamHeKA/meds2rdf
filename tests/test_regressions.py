@@ -219,3 +219,21 @@ def test_distribution_location_is_valid_n_triples(tmp_path, location, expected):
     sink.add_many(triples)
     sink.close()
     Graph().parse(tmp_path / "part-00000.nt", format="nt")
+
+
+def test_nt_sink_removes_part_files_of_an_earlier_run(tmp_path):
+    def run(n, gzip_mode):
+        sink = NTriplesSink(tmp_path, gzip_mode=gzip_mode)
+        sink.max_triples_per_file = 1
+        for i in range(n):
+            sink.add(URIRef(f"http://a/{i}"), URIRef("http://p"), URIRef("http://o"))
+        sink.close()
+
+    (tmp_path / "notes.txt").write_text("keep")
+    run(3, gzip_mode=True)
+    run(2, gzip_mode=False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "notes.txt",
+        "part-00000.nt",
+        "part-00001.nt",
+    ]
