@@ -7,7 +7,7 @@ from rdflib.namespace import PROV, RDF, XSD
 from meds2rdf.config import SemanticMode
 
 from ..namespace import MEDS, MEDS_INSTANCES
-from ..utils.rdf_utils import code_predicate_name, generate_code
+from ..utils.rdf_utils import code_predicate_name, double_literal, generate_code
 
 
 def map_event_df(
@@ -89,7 +89,7 @@ def map_event_df(
         if has_numeric:
             numeric_val = row[col_idx["numeric_value"]]
             if numeric_val is not None:
-                yield (event_uri, MEDS.numericValue, Literal(numeric_val, datatype=XSD.double))
+                yield (event_uri, MEDS.numericValue, double_literal(numeric_val))
 
         if has_text:
             text_val = row[col_idx["text_value"]]

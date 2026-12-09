@@ -1,4 +1,5 @@
 import hashlib
+import math
 import re
 from collections.abc import Mapping
 from datetime import datetime
@@ -25,6 +26,16 @@ def run_shacl_validation(graph: Graph, shacl_file: str | Path):
         raise ValueError(f"SHACL validation failed. {results_text}\n{results_graph}")
 
     return conforms
+
+
+def double_literal(value) -> Literal:
+    """xsd:double literal; NaN and infinities use the XSD lexical forms (NaN, INF, -INF)."""
+    value = float(value)
+    if math.isnan(value):
+        return Literal("NaN", datatype=XSD.double)
+    if math.isinf(value):
+        return Literal("INF" if value > 0 else "-INF", datatype=XSD.double)
+    return Literal(value, datatype=XSD.double)
 
 
 def to_literal(value, dtype):

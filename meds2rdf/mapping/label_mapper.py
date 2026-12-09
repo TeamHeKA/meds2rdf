@@ -4,6 +4,7 @@ import polars as pl
 from rdflib import PROV, RDF, XSD, Literal, URIRef
 
 from ..namespace import MEDS, MEDS_INSTANCES
+from ..utils.rdf_utils import double_literal
 
 _literals_dict = {
     "description": (MEDS.codeDescription, XSD.string),
@@ -52,11 +53,10 @@ def map_label_df(
         for _, (idx, predicate, dtype) in literal_columns.items():
             value = row[idx]
             if value is not None:
-                yield (
-                    label_uri,
-                    predicate,
-                    Literal(value, datatype=dtype),
+                literal = (
+                    double_literal(value) if dtype == XSD.double else Literal(value, datatype=dtype)
                 )
+                yield (label_uri, predicate, literal)
 
         # ---- Provenance ----
         if dataset_uri is not None:

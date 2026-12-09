@@ -1,6 +1,7 @@
 """Regression tests for bugs found in v2.0.0."""
 
 import gzip
+import math
 from collections import Counter
 
 import polars as pl
@@ -187,3 +188,14 @@ def test_partial_mode_predicate_uses_code_vocabulary():
     assert preds[0] == preds[1] == MEDS.hasLab
     assert preds[2].startswith(str(MEDS) + "hasLab_")
     assert preds[3] == MEDS.hasEntryMode
+
+
+@pytest.mark.parametrize(
+    ("value", "lexical"), [(math.nan, "NaN"), (math.inf, "INF"), (-math.inf, "-INF")]
+)
+def test_special_doubles_use_xsd_lexical_forms(value, lexical):
+    event = list(map_event_df(_events(["A"], numeric_value=[value]), 0))
+    label = list(map_label_df(pl.DataFrame({"subject_id": [1], "float_value": [value]}), 0))
+    expected = Literal(lexical, datatype=XSD.double)
+    assert any(p == MEDS.numericValue and o.n3() == expected.n3() for _, p, o in event)
+    assert any(p == MEDS.floatValue and o.n3() == expected.n3() for _, p, o in label)
