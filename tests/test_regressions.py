@@ -307,3 +307,29 @@ def test_conversion_is_reproducible(tmp_path):
     dataset = {s for s, _, _ in Graph().parse(data=first, format="nt") if "/dataset_metadata/" in s}
     other = _convert_to_text(meds, tmp_path / "d", cfg)
     assert len(dataset) == 1 and next(iter(dataset)) not in other
+
+
+def test_labels_record_their_task(tmp_path, caplog):
+    from rdflib.namespace import DCTERMS, RDFS
+
+    meds = tmp_path / "meds"
+    _write_meds_files(meds)
+    (meds / "labels" / "task_b").rename(meds / "labels" / "task b")
+    pl.DataFrame({"subject_id": [9], "boolean_value": [True]}).write_parquet(
+        meds / "labels" / "loose.parquet"
+    )
+    g = Graph().parse(
+        data=_convert_to_text(meds, tmp_path / "out", Config(schemas={MEDSSchema.LABELS})),
+        format="nt",
+    )
+    tasks = {str(o): s for s, o in g.subject_objects(RDFS.label)}
+    assert set(tasks) == {"task_a", "task b"}
+    assert tasks["task b"] == URIRef(MEDS_INSTANCES["task/task%20b"])
+    per_task = Counter(
+        g.value(lbl, DCTERMS.isPartOf) for lbl in g.subjects(RDF.type, MEDS.LabelSample)
+    )
+    assert per_task == {tasks["task_a"]: 2, tasks["task b"]: 1}
+    # subject 1 has a label in both tasks: two distinct label nodes, rows counted per task
+    assert (URIRef(MEDS_INSTANCES["label/task_a/1_0"]), DCTERMS.isPartOf, tasks["task_a"]) in g
+    assert (URIRef(MEDS_INSTANCES["label/task%20b/1_0"]), DCTERMS.isPartOf, tasks["task b"]) in g
+    assert "loose.parquet" in caplog.text

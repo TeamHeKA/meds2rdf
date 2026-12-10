@@ -53,7 +53,8 @@ MEDS2RDF maps the principal components of a MEDS dataset to RDF representations 
 * clinical events;
 * codes and code hierarchies;
 * subject splits;
-* task labels.
+* task labels: one directory per task under `labels/`; each label is linked to its task
+  node (`task/<task name>`) with `dct:isPartOf`.
 
 ### Streaming architecture
 

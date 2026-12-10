@@ -1,7 +1,9 @@
 from collections.abc import Generator
+from urllib.parse import quote
 
 import polars as pl
-from rdflib import PROV, RDF, XSD, Literal, URIRef
+from rdflib import PROV, RDF, RDFS, XSD, Literal, URIRef
+from rdflib.namespace import DCTERMS as DCT
 
 from ..namespace import MEDS, MEDS_INSTANCES
 from ..utils.rdf_utils import double_literal
@@ -17,7 +19,11 @@ _literals_dict = {
 
 
 def map_label_df(
-    df: pl.DataFrame, offset: int, dataset_uri: URIRef | None = None, mode=None
+    df: pl.DataFrame,
+    offset: int,
+    dataset_uri: URIRef | None = None,
+    mode=None,
+    task: str | None = None,
 ) -> Generator[
     tuple[URIRef, URIRef, URIRef | Literal],
     None,
@@ -27,7 +33,18 @@ def map_label_df(
     Yield triples for a batch of MEDS LabelSchema rows.
     Optimized for large DataFrames (500k+ rows).
     Avoids list materialization.
+
+    With `task`, the labels belong to that task: their IRIs are
+    label/<task>/<subject>_<row>, with rows counted within the task, and each
+    one is linked to the task node (task/<task>) by dct:isPartOf. The task
+    node, labelled with the task name, is written with the first batch.
     """
+    task_uri = None
+    if task is not None:
+        task_key = quote(task, safe="-._~")
+        task_uri = URIRef(MEDS_INSTANCES[f"task/{task_key}"])
+        if offset == 0:
+            yield (task_uri, RDFS.label, Literal(task, datatype=XSD.string))
 
     # ---- Precompute column indices ----
     col_idx = {name: i for i, name in enumerate(df.columns)}
@@ -44,10 +61,15 @@ def map_label_df(
         subject_id = row[col_idx["subject_id"]]
         subject_uri = URIRef(MEDS_INSTANCES[f"subject/{subject_id}"])
 
-        label_uri = URIRef(MEDS_INSTANCES[f"label/{subject_id}_{offset + i}"])
+        if task_uri is None:
+            label_uri = URIRef(MEDS_INSTANCES[f"label/{subject_id}_{offset + i}"])
+        else:
+            label_uri = URIRef(MEDS_INSTANCES[f"label/{task_key}/{subject_id}_{offset + i}"])
 
         yield (label_uri, RDF.type, MEDS.LabelSample)
         yield (label_uri, MEDS.hasSubject, subject_uri)
+        if task_uri is not None:
+            yield (label_uri, DCT.isPartOf, task_uri)
 
         # ---- Literal fields ----
         for _, (idx, predicate, dtype) in literal_columns.items():

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,8 @@ from tqdm import tqdm
 from meds2rdf.config import SemanticMode
 
 from ..sinks.base import TripleSink
+
+logger = logging.getLogger(__name__)
 
 # --------------------------------------------------
 # Utilities
@@ -75,15 +78,21 @@ def load_json(path: Path):
     yield pl.read_json(path).lazy()
 
 
-def load_task_labels_files(root: Path):
-    """Label files per task directory, tasks and files in sorted order."""
+def load_task_labels_files(root: Path) -> list[tuple[str, list[Path]]]:
+    """(task name, label files) per task directory, tasks and files in sorted order.
+
+    MEDS stores the labels of each task under labels/<task name>/; parquet files
+    directly under labels/ belong to no task and are skipped with a warning.
+    """
     labels_per_tasks_files = []
     for task_dir in sorted(root.iterdir()):
         if not task_dir.is_dir():
+            if task_dir.suffix == ".parquet":
+                logger.warning("Skipping %s: labels must be in a task directory", task_dir)
             continue
         files = sorted(task_dir.rglob("*.parquet"))
         if not files:
             continue
-        labels_per_tasks_files.append(files)
+        labels_per_tasks_files.append((task_dir.name, files))
 
     return labels_per_tasks_files

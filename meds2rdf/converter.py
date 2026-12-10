@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from functools import partial
 from pathlib import Path
 
 from rdflib import URIRef
@@ -142,18 +143,13 @@ class MedsRDFConverter:
                 batch_size=cfg.batch_size,
             )
 
-        # 5. Labels
+        # 5. Labels, one task at a time: each label records its task
         if MEDSSchema.LABELS in cfg.schemas:
-            map_on_load(
-                data=load_parquets(
-                    [
-                        f
-                        for files in load_task_labels_files(self.meds_root / "labels")
-                        for f in files
-                    ]
-                ),
-                entity="Label",
-                map_fn=map_label_df,
-                batch_size=cfg.batch_size,
-                sink=sink,
-            )
+            for task, files in load_task_labels_files(self.meds_root / "labels"):
+                map_on_load(
+                    data=load_parquets(files),
+                    entity=f"Label ({task})",
+                    map_fn=partial(map_label_df, task=task),
+                    batch_size=cfg.batch_size,
+                    sink=sink,
+                )
