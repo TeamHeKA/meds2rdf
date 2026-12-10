@@ -58,6 +58,11 @@ def _derived_uri(kind: str, dataset_uri: URIRef) -> URIRef:
     return URIRef(MEDS_INSTANCES[f"{kind}/{digest}"])
 
 
+def etl_activity_uri(dataset_uri: URIRef) -> URIRef:
+    """IRI of the ETL activity that generated the dataset."""
+    return _derived_uri("etl", dataset_uri)
+
+
 def map_dataset_metadata_df(
     df: pl.DataFrame, offset: int, dataset_uri: URIRef, mode=None
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
@@ -107,7 +112,7 @@ def map_dataset_metadata_df(
         yield (dataset_uri, DCAT.distribution, dist_uri)
 
     # ---- ETL activity ----
-    activity_uri = _derived_uri("etl", dataset_uri)
+    activity_uri = etl_activity_uri(dataset_uri)
     yield (activity_uri, RDF.type, PROV.Activity)
     yield (dataset_uri, PROV.wasGeneratedBy, activity_uri)
 

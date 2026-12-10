@@ -1,7 +1,9 @@
-from rdflib import Namespace
+from rdflib import Namespace, URIRef
 
 MEDS = Namespace("https://teamheka.github.io/meds-ontology#")
 MEDS_INSTANCES = Namespace("https://teamheka.github.io/meds-data/")
+# version of the MEDS ontology that the generated triples follow
+MEDS_ONTOLOGY_VERSION = URIRef("https://teamheka.github.io/meds-ontology/1.0.2")
 
 PREFIX_MAP_BIOPORTAL = {
     "ATC": "http://purl.bioontology.org/ontology/ATC",

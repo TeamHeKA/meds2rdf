@@ -536,9 +536,23 @@ A practical starting point for `batch_size` is between `100_000` and `500_000` r
 
 ## Reproducibility
 
-For scientific workflows, the conversion configuration should be treated as part of the generated artifact's provenance.
+The same MEDS dataset converted with the same meds2rdf version and options gives the same
+triples: input files are read in sorted order, and IRIs are derived from the data, never
+generated at random.
 
-In particular, record:
+Every graph also describes the conversion that produced it, with W3C PROV-O terms:
+
+```turtle
+<meds-data/conversion/…> a prov:Activity ;
+    rdfs:comment "meds2rdf 2.1.0; semantic mode: FULL; parts: events, codes, dataset_metadata, splits" ;
+    prov:wasAssociatedWith <meds-data/software/meds2rdf_2.1.0> ;   # a prov:SoftwareAgent
+    prov:used <https://teamheka.github.io/meds-ontology/1.0.2> ,  # the MEDS ontology version
+              <meds-data/dataset_metadata/…> ;                    # the MEDS dataset (with metadata)
+    prov:wasInformedBy <meds-data/etl/…> .                        # the ETL that built the dataset
+```
+
+For scientific workflows, also keep the conversion configuration alongside the generated
+artifacts. In particular, record:
 
 * the MEDS2RDF version;
 * the MEDS dataset version;

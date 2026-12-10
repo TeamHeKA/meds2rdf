@@ -15,6 +15,7 @@ from .mapping.code_mapper import map_code_df
 from .mapping.event_mapper import map_event_df
 from .mapping.label_mapper import map_label_df
 from .mapping.metadata_mapper import map_dataset_metadata_df
+from .mapping.provenance_mapper import map_conversion
 from .mapping.split_mapper import map_split_df
 from .namespace import MEDS_INSTANCES
 from .sinks.base import TripleSink
@@ -108,6 +109,9 @@ class MedsRDFConverter:
                 show_progress=cfg.show_progress,
                 provenance=dataset_uri,
             )
+
+        # The conversion itself: meds2rdf version, options, and what it used
+        sink.add_many(map_conversion(cfg, dataset_uri))
 
         # 2. Events. Files are read in sorted order: event IRIs number the rows
         # across files, so the order must not depend on the file system.
