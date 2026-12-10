@@ -97,7 +97,14 @@ cd meds2rdf
 pip install -e .
 ```
 
-For development and testing dependencies:
+SHACL validation of the generated graphs (`meds2rdf.utils.run_shacl_validation`) needs
+`pyshacl`, an optional dependency:
+
+```bash
+pip install -e ".[shacl]"
+```
+
+For development and testing dependencies (they include `pyshacl`):
 
 ```bash
 pip install -e ".[dev]"

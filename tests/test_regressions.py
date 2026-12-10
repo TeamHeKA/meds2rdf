@@ -442,3 +442,23 @@ def test_base_iri_is_validated(base, expected):
             Config(base_iri=base)
     else:
         assert Config(base_iri=base).base_iri == expected
+
+
+def test_meds2rdf_works_without_pyshacl():
+    import subprocess
+    import sys
+
+    code = """
+import sys
+sys.modules["pyshacl"] = None  # as if pyshacl were not installed
+import meds2rdf, meds2rdf.cli, meds2rdf.utils
+from rdflib import Graph
+try:
+    meds2rdf.utils.run_shacl_validation(Graph(), "shapes.ttl")
+except ImportError as err:
+    assert "meds2rdf[shacl]" in str(err), err
+else:
+    raise AssertionError("no ImportError")
+"""
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr

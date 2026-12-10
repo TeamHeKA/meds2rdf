@@ -6,7 +6,6 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from pyshacl import validate
 from rdflib import PROV, RDF, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import XSD
 
@@ -14,6 +13,17 @@ from ..namespace import MEDS, MEDS_INSTANCES, PREFIX_MAP_BIOPORTAL
 
 
 def run_shacl_validation(graph: Graph, shacl_file: str | Path):
+    """Validate `graph` against SHACL shapes; raise ValueError if it does not conform.
+
+    Needs pyshacl, an optional dependency: pip install "meds2rdf[shacl]".
+    """
+    try:
+        from pyshacl import validate
+    except ImportError as err:
+        raise ImportError(
+            'SHACL validation needs pyshacl: install it with pip install "meds2rdf[shacl]"'
+        ) from err
+
     conforms, results_graph, results_text = validate(
         data_graph=graph,
         shacl_graph=str(shacl_file),

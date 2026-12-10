@@ -27,9 +27,7 @@ jobs:
         run: python -m pip install --upgrade pip
 
       - name: Install package (editable) and test dependencies
-        run: |
-          pip install -e .
-          pip install pytest
+        run: pip install -e ".[dev]"
 
       - name: Run pytest
         run: pytest
