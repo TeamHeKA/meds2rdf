@@ -85,3 +85,15 @@ def test_cli_quiet_hides_progress_bars(tmp_path):
     assert quiet.returncode == loud.returncode == 0
     assert quiet.stderr == ""
     assert "Processing Event" in loud.stderr
+
+
+def test_cli_base_iri(tmp_path, capsys):
+    _write_meds(tmp_path / "meds")
+    out = tmp_path / "out"
+    assert main([str(tmp_path / "meds"), "-o", str(out), "-q", "--base-iri", "urn:h:meds"]) == 0
+    events = set(_graph(out).subjects(RDF.type, MEDS.Event))
+    assert events and all(e.startswith("urn:h:meds:event/") for e in events)
+    with pytest.raises(SystemExit) as exit_info:
+        main([str(tmp_path / "meds"), "-o", str(out), "--base-iri", "not an iri"])
+    assert exit_info.value.code == 2
+    assert "--base-iri" in capsys.readouterr().err

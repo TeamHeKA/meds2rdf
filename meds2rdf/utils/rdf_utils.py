@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from pyshacl import validate
-from rdflib import PROV, RDF, Graph, Literal, URIRef
+from rdflib import PROV, RDF, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import XSD
 
 from ..namespace import MEDS, MEDS_INSTANCES, PREFIX_MAP_BIOPORTAL
@@ -98,18 +98,21 @@ def encode_code(code_str: str) -> str:
     return "/".join(quote(part, safe="-._~") for part in code_str.split("//"))
 
 
-def generate_code_uri(code_str: str, external=False):
+def generate_code_uri(code_str: str, external=False, base: Namespace = MEDS_INSTANCES):
     if external:
-        return curie_to_uri(code_str)
+        return curie_to_uri(code_str, base=base)
 
-    return URIRef(MEDS_INSTANCES[f"code/{encode_code(code_str)}"])
+    return URIRef(base[f"code/{encode_code(code_str)}"])
 
 
 def generate_code(
-    code_str: str, dataset_uri: URIRef | None = None, external=False
+    code_str: str,
+    dataset_uri: URIRef | None = None,
+    external=False,
+    base: Namespace = MEDS_INSTANCES,
 ) -> tuple[URIRef, list]:
     triples = []
-    code_uri = generate_code_uri(code_str, external)
+    code_uri = generate_code_uri(code_str, external, base=base)
     triples.append((code_uri, RDF.type, MEDS.Code))
     triples.append((code_uri, MEDS.codeString, Literal(str(code_str), datatype=XSD.string)))
     if dataset_uri:
@@ -117,8 +120,8 @@ def generate_code(
     return (code_uri, triples)
 
 
-def to_subject_node(subject_id: str) -> URIRef:
-    if (subject_uri := URIRef(MEDS_INSTANCES[f"subject/{subject_id}"])) is None:
+def to_subject_node(subject_id: str, base: Namespace = MEDS_INSTANCES) -> URIRef:
+    if (subject_uri := URIRef(base[f"subject/{subject_id}"])) is None:
         raise ValueError(f"Cannot create subject uri with id: ${subject_id}")
     return subject_uri
 
@@ -126,6 +129,7 @@ def to_subject_node(subject_id: str) -> URIRef:
 def curie_to_uri(
     curie: str,
     prefix_map: Mapping[str, str] = PREFIX_MAP_BIOPORTAL,
+    base: Namespace = MEDS_INSTANCES,
 ) -> URIRef:
     """
     Convert a CURIE (e.g. 'LOINC:2347-3'), a prefix-path (e.g. 'LOINC/2347-3')
@@ -145,7 +149,7 @@ def curie_to_uri(
     if is_valid_nt_iri(curie):
         return URIRef(curie)
 
-    return URIRef(MEDS_INSTANCES[f"code/{encode_code(curie)}"])
+    return URIRef(base[f"code/{encode_code(curie)}"])
 
 
 def sanitize_text(s: str, mode: str = "escape_newlines") -> str:

@@ -2,7 +2,7 @@ import hashlib
 from collections.abc import Generator
 
 import polars as pl
-from rdflib import Literal, URIRef
+from rdflib import Literal, Namespace, URIRef
 from rdflib.namespace import DCAT, PROV, RDF, RDFS, XSD
 from rdflib.namespace import DCTERMS as DCT
 
@@ -51,20 +51,24 @@ _column_list_dict = {
 }
 
 
-def _derived_uri(kind: str, dataset_uri: URIRef) -> URIRef:
+def _derived_uri(kind: str, dataset_uri: URIRef, base: Namespace = MEDS_INSTANCES) -> URIRef:
     """IRI of a node that belongs to the dataset (license, distribution, ETL),
     derived from the dataset IRI so that it is the same on every run."""
     digest = hashlib.sha256(str(dataset_uri).encode()).hexdigest()[:16]
-    return URIRef(MEDS_INSTANCES[f"{kind}/{digest}"])
+    return URIRef(base[f"{kind}/{digest}"])
 
 
-def etl_activity_uri(dataset_uri: URIRef) -> URIRef:
+def etl_activity_uri(dataset_uri: URIRef, base: Namespace = MEDS_INSTANCES) -> URIRef:
     """IRI of the ETL activity that generated the dataset."""
-    return _derived_uri("etl", dataset_uri)
+    return _derived_uri("etl", dataset_uri, base)
 
 
 def map_dataset_metadata_df(
-    df: pl.DataFrame, offset: int, dataset_uri: URIRef, mode=None
+    df: pl.DataFrame,
+    offset: int,
+    dataset_uri: URIRef,
+    mode=None,
+    base: Namespace = MEDS_INSTANCES,
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
     """
     Yield RDF triples for a DatasetMetadataSchema dict.
@@ -97,14 +101,14 @@ def map_dataset_metadata_df(
 
     # ---- License ----
     if "license" in _dict and _dict["license"][0] is not None:
-        license_uri = _derived_uri("dataset_license", dataset_uri)
+        license_uri = _derived_uri("dataset_license", dataset_uri, base)
         yield (license_uri, RDF.type, DCT.LicenseDocument)
         yield (license_uri, RDFS.label, to_literal(_dict["license"][0], XSD.string))
         yield (dataset_uri, DCT.license, license_uri)
 
     # ---- Distribution ----
     if (location := _first(_dict, "location_uri")) is not None:
-        dist_uri = _derived_uri("distribution", dataset_uri)
+        dist_uri = _derived_uri("distribution", dataset_uri, base)
         yield (dist_uri, RDF.type, DCAT.Distribution)
         yield (dist_uri, DCAT.downloadURL, _iri_or_literal(location))
         if (description := _first(_dict, "description_uri")) is not None:
@@ -112,7 +116,7 @@ def map_dataset_metadata_df(
         yield (dataset_uri, DCAT.distribution, dist_uri)
 
     # ---- ETL activity ----
-    activity_uri = etl_activity_uri(dataset_uri)
+    activity_uri = etl_activity_uri(dataset_uri, base)
     yield (activity_uri, RDF.type, PROV.Activity)
     yield (dataset_uri, PROV.wasGeneratedBy, activity_uri)
 

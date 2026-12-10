@@ -7,7 +7,7 @@ import logging
 from functools import partial
 from pathlib import Path
 
-from rdflib import URIRef
+from rdflib import Namespace, URIRef
 
 from meds2rdf.config import Config, MEDSSchema
 
@@ -31,7 +31,7 @@ from .utils.load_utils import (
 logger = logging.getLogger(__name__)
 
 
-def dataset_metadata_uri(path: Path) -> URIRef:
+def dataset_metadata_uri(path: Path, base: Namespace = MEDS_INSTANCES) -> URIRef:
     """IRI of the dataset metadata, derived from the content of dataset.json.
 
     The same metadata always gets the same IRI, so converting a dataset twice
@@ -40,7 +40,7 @@ def dataset_metadata_uri(path: Path) -> URIRef:
     raise_if_not_exist(path)
     canonical = json.dumps(json.loads(path.read_text()), sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode()).hexdigest()[:16]
-    return URIRef(MEDS_INSTANCES[f"dataset_metadata/{digest}"])
+    return URIRef(base[f"dataset_metadata/{digest}"])
 
 
 class MedsRDFConverter:
@@ -94,15 +94,16 @@ class MedsRDFConverter:
 
     def _convert(self, sink: TripleSink, cfg: Config) -> None:
         dataset_uri: URIRef | None = None
+        base = Namespace(cfg.base_iri)
 
         # 1. Dataset metadata
         if MEDSSchema.DATASET_METADATA in cfg.schemas:
             metadata_path = self.meds_root / "metadata" / "dataset.json"
-            dataset_uri = dataset_metadata_uri(metadata_path)
+            dataset_uri = dataset_metadata_uri(metadata_path, base)
 
             map_on_load(
                 data=load_json(metadata_path),
-                map_fn=map_dataset_metadata_df,
+                map_fn=partial(map_dataset_metadata_df, base=base),
                 sink=sink,
                 entity="DatasetMetadata",
                 batch_size=cfg.batch_size,
@@ -119,7 +120,7 @@ class MedsRDFConverter:
         map_on_load(
             data=load_parquets(data_files),
             entity="Event",
-            map_fn=map_event_df,
+            map_fn=partial(map_event_df, base=base),
             sink=sink,
             batch_size=cfg.batch_size,
             show_progress=cfg.show_progress,
@@ -133,7 +134,7 @@ class MedsRDFConverter:
             map_on_load(
                 data=load_parquets([self.meds_root / "metadata" / "codes.parquet"]),
                 entity="Code",
-                map_fn=map_code_df,
+                map_fn=partial(map_code_df, base=base),
                 sink=sink,
                 batch_size=cfg.batch_size,
                 show_progress=cfg.show_progress,
@@ -145,7 +146,7 @@ class MedsRDFConverter:
             map_on_load(
                 data=load_parquets([self.meds_root / "metadata" / "subject_splits.parquet"]),
                 entity="SubjectSplit",
-                map_fn=map_split_df,
+                map_fn=partial(map_split_df, base=base),
                 sink=sink,
                 batch_size=cfg.batch_size,
                 show_progress=cfg.show_progress,
@@ -158,7 +159,7 @@ class MedsRDFConverter:
                 map_on_load(
                     data=load_parquets(files),
                     entity=f"Label ({task})",
-                    map_fn=partial(map_label_df, task=task),
+                    map_fn=partial(map_label_df, task=task, base=base),
                     batch_size=cfg.batch_size,
                     show_progress=cfg.show_progress,
                     sink=sink,

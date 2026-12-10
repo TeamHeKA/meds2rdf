@@ -1,14 +1,14 @@
 from collections.abc import Generator
 
 import polars as pl
-from rdflib import Literal, URIRef
+from rdflib import Literal, Namespace, URIRef
 from rdflib.namespace import PROV, XSD
 
-from ..namespace import MEDS
+from ..namespace import MEDS, MEDS_INSTANCES
 from ..utils.rdf_utils import generate_code
 
 
-def _map_parent_codes(value, code_cache, internal_code_uri):
+def _map_parent_codes(value, code_cache, internal_code_uri, base: Namespace = MEDS_INSTANCES):
     parent_codes = value if isinstance(value, list | tuple) else [value]
 
     for parent_code in parent_codes:
@@ -19,6 +19,7 @@ def _map_parent_codes(value, code_cache, internal_code_uri):
                 code_cache[parent_code] = generate_code(
                     code_str=parent_code,
                     external=True,
+                    base=base,
                 )
                 yield from code_cache[parent_code][1]
 
@@ -32,7 +33,11 @@ def _map_parent_codes(value, code_cache, internal_code_uri):
 
 
 def map_code_df(
-    df: pl.DataFrame, offset: int, dataset_uri: URIRef | None = None, mode=None
+    df: pl.DataFrame,
+    offset: int,
+    dataset_uri: URIRef | None = None,
+    mode=None,
+    base: Namespace = MEDS_INSTANCES,
 ) -> Generator[
     tuple[URIRef, URIRef, URIRef | Literal],
     None,
@@ -60,7 +65,7 @@ def map_code_df(
         if code is None:
             continue
         if code not in code_cache:
-            code_cache[code] = generate_code(code_str=code)
+            code_cache[code] = generate_code(code_str=code, base=base)
             yield from code_cache[code][1]
         code_uri, _ = code_cache[code]
 
@@ -78,7 +83,9 @@ def map_code_df(
         if has_parent:
             parent_val = row[col_idx["parent_codes"]]
             if parent_val:
-                yield from _map_parent_codes(parent_val, code_cache, internal_code_uri=code_uri)
+                yield from _map_parent_codes(
+                    parent_val, code_cache, internal_code_uri=code_uri, base=base
+                )
 
         # ---- Provenance ----
         if dataset_uri is not None:

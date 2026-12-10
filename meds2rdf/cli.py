@@ -8,7 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from .config import Config, MEDSSchema, SemanticMode
+from .config import DEFAULT_BASE_IRI, Config, MEDSSchema, SemanticMode, normalize_base_iri
 
 # CLI name -> schema, and the file or folder of a MEDS dataset it is read from
 SCHEMAS: dict[str, tuple[MEDSSchema, str]] = {
@@ -70,6 +70,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="how events are linked to subjects (default: base)",
     )
     parser.add_argument(
+        "--base-iri",
+        default=DEFAULT_BASE_IRI,
+        metavar="IRI",
+        help=(
+            "namespace of the generated subjects, events, codes, ...; use one of your own, "
+            f"distinct for each dataset (default: {DEFAULT_BASE_IRI})"
+        ),
+    )
+    parser.add_argument(
         "--no-gzip", action="store_true", help="write plain .nt files instead of .nt.gz"
     )
     parser.add_argument(
@@ -100,6 +109,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1")
+    try:
+        normalize_base_iri(args.base_iri)
+    except ValueError as err:
+        parser.error(f"--base-iri: {err}")
     if not (args.meds_root / "data").is_dir():
         parser.error(f"{args.meds_root} is not a MEDS dataset: no data/ folder")
     # imported here so that --help and --version stay fast
@@ -112,6 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         batch_size=args.batch_size,
         mode=SemanticMode[args.mode.upper()],
         show_progress=not args.quiet,
+        base_iri=args.base_iri,
     )
     sink = NTriplesSink(args.output, batch_size=args.batch_size, gzip_mode=not args.no_gzip)
     try:

@@ -391,3 +391,54 @@ def test_conversion_records_its_provenance(tmp_path):
         len(conversions) == 1
         and g.value(next(iter(conversions)), PROV.used) == MEDS_ONTOLOGY_VERSION
     )
+
+
+def test_base_iri_sets_the_namespace_of_every_instance(tmp_path):
+    import json
+
+    meds = tmp_path / "meds"
+    _write_meds_files(meds)
+    (meds / "metadata" / "dataset.json").write_text(
+        json.dumps({"dataset_name": "demo", "license": "CC0", "location_uri": "https://x.org/d"})
+    )
+    pl.DataFrame({"code": ["A"], "parent_codes": [["ICD10CM//E11.9", "LOCAL//P"]]}).write_parquet(
+        meds / "metadata" / "codes.parquet"
+    )
+    pl.DataFrame({"subject_id": [1], "split": ["train"]}).write_parquet(
+        meds / "metadata" / "subject_splits.parquet"
+    )
+    cfg = Config(schemas=MEDSSchema.all(), mode=SemanticMode.FULL, base_iri="https://h.org/meds")
+    assert cfg.base_iri == "https://h.org/meds/"
+    text = _convert_to_text(meds, tmp_path / "out", cfg)
+    g = Graph().parse(data=text, format="nt")
+
+    assert "teamheka.github.io/meds-data" not in text
+    for cls in (MEDS.Subject, MEDS.Event, MEDS.Code, MEDS.LabelSample, MEDS.DatasetMetadata):
+        nodes = set(g.subjects(RDF.type, cls))
+        assert nodes, cls
+        # external codes keep their vocabulary IRIs
+        local = {n for n in nodes if "bioontology.org" not in n}
+        assert all(n.startswith("https://h.org/meds/") for n in local), cls
+    assert (URIRef("https://h.org/meds/code/LOCAL/P"), RDF.type, MEDS.Code) in g
+
+
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        ("https://h.org/meds/", "https://h.org/meds/"),
+        ("https://h.org/meds", "https://h.org/meds/"),
+        ("https://h.org/meds#", "https://h.org/meds#"),
+        ("urn:example:meds", "urn:example:meds:"),
+        ("relative/path", None),
+        ("C:/data", None),
+        ("https://h.org/a b", None),
+        ("https://h.org/m?x=1", None),
+        ("https://h.org/m#x", None),
+    ],
+)
+def test_base_iri_is_validated(base, expected):
+    if expected is None:
+        with pytest.raises(ValueError):
+            Config(base_iri=base)
+    else:
+        assert Config(base_iri=base).base_iri == expected

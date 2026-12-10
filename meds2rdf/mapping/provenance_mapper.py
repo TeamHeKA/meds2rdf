@@ -14,11 +14,11 @@ from collections.abc import Generator
 from importlib.metadata import PackageNotFoundError, version
 from urllib.parse import quote
 
-from rdflib import PROV, RDF, RDFS, XSD, Literal, URIRef
+from rdflib import PROV, RDF, RDFS, XSD, Literal, Namespace, URIRef
 from rdflib.namespace import DCTERMS as DCT
 
 from ..config import Config
-from ..namespace import MEDS_INSTANCES, MEDS_ONTOLOGY_VERSION
+from ..namespace import MEDS_ONTOLOGY_VERSION
 from .metadata_mapper import etl_activity_uri
 
 
@@ -33,6 +33,7 @@ def map_conversion(
     cfg: Config, dataset_uri: URIRef | None
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
     """Yield the triples that describe this meds2rdf conversion."""
+    base = Namespace(cfg.base_iri)
     tool_version = meds2rdf_version()
     parts = ["events", *sorted(s.name.lower() for s in cfg.schemas)]
     description = (
@@ -40,8 +41,8 @@ def map_conversion(
     )
 
     key = "\n".join([str(dataset_uri), description])
-    activity = URIRef(MEDS_INSTANCES[f"conversion/{hashlib.sha256(key.encode()).hexdigest()[:16]}"])
-    agent = URIRef(MEDS_INSTANCES[f"software/meds2rdf_{quote(tool_version, safe='-._~')}"])
+    activity = URIRef(base[f"conversion/{hashlib.sha256(key.encode()).hexdigest()[:16]}"])
+    agent = URIRef(base[f"software/meds2rdf_{quote(tool_version, safe='-._~')}"])
 
     yield (agent, RDF.type, PROV.SoftwareAgent)
     yield (agent, RDFS.label, Literal("meds2rdf", datatype=XSD.string))
@@ -54,4 +55,4 @@ def map_conversion(
     yield (activity, PROV.used, MEDS_ONTOLOGY_VERSION)
     if dataset_uri is not None:
         yield (activity, PROV.used, dataset_uri)
-        yield (activity, PROV.wasInformedBy, etl_activity_uri(dataset_uri))
+        yield (activity, PROV.wasInformedBy, etl_activity_uri(dataset_uri, base))

@@ -1,7 +1,7 @@
 from collections.abc import Generator
 
 import polars as pl
-from rdflib import Literal, URIRef
+from rdflib import Literal, Namespace, URIRef
 from rdflib.namespace import PROV, RDF, XSD
 
 from meds2rdf.config import SemanticMode
@@ -11,7 +11,11 @@ from ..utils.rdf_utils import code_predicate_name, double_literal, generate_code
 
 
 def map_event_df(
-    df: pl.DataFrame, offset: int, dataset_uri: URIRef | None = None, mode=SemanticMode.BASE
+    df: pl.DataFrame,
+    offset: int,
+    dataset_uri: URIRef | None = None,
+    mode=SemanticMode.BASE,
+    base: Namespace = MEDS_INSTANCES,
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
     """
     Yield triples for a batch of events.
@@ -36,7 +40,7 @@ def map_event_df(
         sid = row[col_idx["subject_id"]]
         code_str = row[col_idx["code"]]
 
-        subject_uri = URIRef(MEDS_INSTANCES[f"subject/{sid}"])
+        subject_uri = URIRef(base[f"subject/{sid}"])
 
         # ---- Deduplicate subjects per batch ----
         if sid not in seen_subjects:
@@ -45,7 +49,7 @@ def map_event_df(
             yield (subject_uri, MEDS.subjectId, Literal(str(sid), datatype=XSD.string))
 
         row_index = offset + i
-        event_uri = URIRef(MEDS_INSTANCES[f"event/{sid}_{row_index}"])
+        event_uri = URIRef(base[f"event/{sid}_{row_index}"])
 
         # meds:hasSubject is emitted in every mode; PARTIAL/FULL add a
         # code-specific subject -> event relation on top of it.
@@ -69,7 +73,7 @@ def map_event_df(
         # ---- Cached code generation ----
         # Code node triples are emitted once per batch, not once per event.
         if code_str not in code_cache:
-            code_cache[code_str] = generate_code(code_str=code_str)
+            code_cache[code_str] = generate_code(code_str=code_str, base=base)
             yield from code_cache[code_str][1]
 
         code_uri, _ = code_cache[code_str]

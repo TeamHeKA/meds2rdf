@@ -2,7 +2,7 @@ from collections.abc import Generator
 from urllib.parse import quote
 
 import polars as pl
-from rdflib import PROV, RDF, RDFS, XSD, Literal, URIRef
+from rdflib import PROV, RDF, RDFS, XSD, Literal, Namespace, URIRef
 from rdflib.namespace import DCTERMS as DCT
 
 from ..namespace import MEDS, MEDS_INSTANCES
@@ -24,6 +24,7 @@ def map_label_df(
     dataset_uri: URIRef | None = None,
     mode=None,
     task: str | None = None,
+    base: Namespace = MEDS_INSTANCES,
 ) -> Generator[
     tuple[URIRef, URIRef, URIRef | Literal],
     None,
@@ -42,7 +43,7 @@ def map_label_df(
     task_uri = None
     if task is not None:
         task_key = quote(task, safe="-._~")
-        task_uri = URIRef(MEDS_INSTANCES[f"task/{task_key}"])
+        task_uri = URIRef(base[f"task/{task_key}"])
         if offset == 0:
             yield (task_uri, RDFS.label, Literal(task, datatype=XSD.string))
 
@@ -59,12 +60,12 @@ def map_label_df(
     # ---- Streaming iteration ----
     for i, row in enumerate(df.iter_rows()):
         subject_id = row[col_idx["subject_id"]]
-        subject_uri = URIRef(MEDS_INSTANCES[f"subject/{subject_id}"])
+        subject_uri = URIRef(base[f"subject/{subject_id}"])
 
         if task_uri is None:
-            label_uri = URIRef(MEDS_INSTANCES[f"label/{subject_id}_{offset + i}"])
+            label_uri = URIRef(base[f"label/{subject_id}_{offset + i}"])
         else:
-            label_uri = URIRef(MEDS_INSTANCES[f"label/{task_key}/{subject_id}_{offset + i}"])
+            label_uri = URIRef(base[f"label/{task_key}/{subject_id}_{offset + i}"])
 
         yield (label_uri, RDF.type, MEDS.LabelSample)
         yield (label_uri, MEDS.hasSubject, subject_uri)

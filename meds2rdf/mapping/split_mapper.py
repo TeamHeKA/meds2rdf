@@ -1,7 +1,7 @@
 from collections.abc import Generator
 
 import polars as pl
-from rdflib import PROV, RDF, Literal, URIRef
+from rdflib import PROV, RDF, Literal, Namespace, URIRef
 
 from ..namespace import MEDS, MEDS_INSTANCES
 
@@ -10,7 +10,11 @@ _split_dict = {"train": MEDS.trainSplit, "tuning": MEDS.tuningSplit, "held_out":
 
 
 def map_split_df(
-    df: pl.DataFrame, offset: int, dataset_uri: URIRef | None = None, mode=None
+    df: pl.DataFrame,
+    offset: int,
+    dataset_uri: URIRef | None = None,
+    mode=None,
+    base: Namespace = MEDS_INSTANCES,
 ) -> Generator[
     tuple[URIRef, URIRef, URIRef | Literal],
     None,
@@ -40,7 +44,7 @@ def map_split_df(
         if (split_uri := _split_dict.get(assigned_split)) is None:
             raise ValueError(f"The given split name '{assigned_split}' is not valid")
 
-        subject_uri = URIRef(MEDS_INSTANCES[f"subject/{subject_id}"])
+        subject_uri = URIRef(base[f"subject/{subject_id}"])
 
         # ---- Assign split to subject ----
         yield (subject_uri, MEDS.assignedSplit, split_uri)

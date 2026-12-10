@@ -219,6 +219,7 @@ meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --n
 | `-o, --output DIR` | output folder; part files already there are replaced |
 | `-s, --schemas ...` | `metadata`, `codes`, `splits`, `labels`, `all` or `none` (default: every part found) |
 | `-m, --mode` | `base` (default), `partial` or `full` |
+| `--base-iri IRI` | namespace of the generated instances (default `https://teamheka.github.io/meds-data/`) |
 | `--no-gzip` | write `.nt` instead of `.nt.gz` |
 | `--batch-size N` | rows mapped per batch (default 256,000) |
 | `-q, --quiet` | hide progress bars |
@@ -470,14 +471,27 @@ cfg = Config(
     schemas=MEDSSchema.all(),
     batch_size=256_000,
     mode=SemanticMode.BASE,
+    base_iri="https://my-hospital.org/meds/cohort-2026/",
 )
 ```
 
-| Parameter    | Description                                    | Default             |
-| ------------ | ---------------------------------------------- | ------------------- |
-| `schemas`    | MEDS components to export                      | `set()`             |
-| `batch_size` | Number of records processed per mapping batch  | `256_000`           |
-| `mode`       | Semantic representation of event relationships | `SemanticMode.BASE` |
+| Parameter       | Description                                    | Default                                  |
+| --------------- | ---------------------------------------------- | ---------------------------------------- |
+| `schemas`       | MEDS components to export                      | `set()`                                  |
+| `batch_size`    | Number of records processed per mapping batch  | `256_000`                                |
+| `mode`          | Semantic representation of event relationships | `SemanticMode.BASE`                      |
+| `show_progress` | Show a progress bar for each exported part     | `True`                                   |
+| `base_iri`      | Namespace of the generated instance IRIs       | `"https://teamheka.github.io/meds-data/"` |
+
+### Choosing a base IRI
+
+Subjects, events, codes, labels and the other generated nodes get IRIs such as
+`<base_iri>subject/1` and `<base_iri>event/1_0`. With the default base, subject 1 of
+every dataset has the same IRI, so merging the graphs of two datasets would join unrelated
+patients. When graphs may be combined or published, set a base IRI that you control and
+that is distinct for each dataset (for example
+`https://my-hospital.org/meds/cohort-2026/` or `urn:my-hospital:meds:cohort-2026:`). The
+ontology terms (`meds:Event`, ...) and external code IRIs (BioPortal) do not change.
 
 The use of a typed configuration object makes conversion settings explicit and reproducible.
 
