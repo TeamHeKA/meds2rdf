@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -103,9 +102,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--batch-size must be at least 1")
     if not (args.meds_root / "data").is_dir():
         parser.error(f"{args.meds_root} is not a MEDS dataset: no data/ folder")
-    if args.quiet:
-        os.environ["TQDM_DISABLE"] = "1"
-
     # imported here so that --help and --version stay fast
     from .converter import MedsRDFConverter
     from .sinks import NTriplesSink
@@ -115,6 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         schemas=_schemas(args.schemas, args.meds_root),
         batch_size=args.batch_size,
         mode=SemanticMode[args.mode.upper()],
+        show_progress=not args.quiet,
     )
     sink = NTriplesSink(args.output, batch_size=args.batch_size, gzip_mode=not args.no_gzip)
     try:

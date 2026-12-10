@@ -105,6 +105,7 @@ class MedsRDFConverter:
                 sink=sink,
                 entity="DatasetMetadata",
                 batch_size=cfg.batch_size,
+                show_progress=cfg.show_progress,
                 provenance=dataset_uri,
             )
 
@@ -117,6 +118,7 @@ class MedsRDFConverter:
             map_fn=map_event_df,
             sink=sink,
             batch_size=cfg.batch_size,
+            show_progress=cfg.show_progress,
             provenance=dataset_uri,
             total_rows=count_rows(data_files),
             mode=cfg.mode,
@@ -130,6 +132,7 @@ class MedsRDFConverter:
                 map_fn=map_code_df,
                 sink=sink,
                 batch_size=cfg.batch_size,
+                show_progress=cfg.show_progress,
                 provenance=dataset_uri,
             )
 
@@ -141,6 +144,7 @@ class MedsRDFConverter:
                 map_fn=map_split_df,
                 sink=sink,
                 batch_size=cfg.batch_size,
+                show_progress=cfg.show_progress,
                 provenance=dataset_uri,
             )
 
@@ -152,6 +156,7 @@ class MedsRDFConverter:
                     entity=f"Label ({task})",
                     map_fn=partial(map_label_df, task=task),
                     batch_size=cfg.batch_size,
+                    show_progress=cfg.show_progress,
                     sink=sink,
                     provenance=dataset_uri,
                 )

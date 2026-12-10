@@ -40,8 +40,11 @@ class Config:
         flushing to the sink.
     mode:
         Controls how event relationships are materialized.
+    show_progress:
+        Show a progress bar for each exported part.
     """
 
     schemas: set[MEDSSchema] = field(default_factory=set)
     batch_size: int = 256_000
     mode: SemanticMode = SemanticMode.BASE
+    show_progress: bool = True

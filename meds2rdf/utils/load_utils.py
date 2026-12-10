@@ -28,6 +28,7 @@ def map_on_load(
     provenance: URIRef | None = None,
     total_rows: None | int = None,
     mode: None | SemanticMode = None,
+    show_progress: bool = True,
 ):
     """
     Fully streaming execution.
@@ -40,7 +41,11 @@ def map_on_load(
     # num_slices = math.ceil(total_rows / batch_size)
 
     with tqdm(
-        total=total_rows, desc=f"Processing {entity}", dynamic_ncols=True, unit="rows"
+        total=total_rows,
+        desc=f"Processing {entity}",
+        dynamic_ncols=True,
+        unit="rows",
+        disable=not show_progress,
     ) as pbar:
         for f in data:
             for batch in f.collect(engine="streaming").iter_slices(n_rows=batch_size):

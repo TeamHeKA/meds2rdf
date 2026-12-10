@@ -75,3 +75,13 @@ def test_python_dash_m_entry_point():
         [sys.executable, "-m", "meds2rdf", "--help"], capture_output=True, text=True, check=True
     )
     assert "MEDS_ROOT" in result.stdout
+
+
+def test_cli_quiet_hides_progress_bars(tmp_path):
+    _write_meds(tmp_path / "meds")
+    args = [sys.executable, "-m", "meds2rdf", str(tmp_path / "meds"), "-o"]
+    quiet = subprocess.run([*args, str(tmp_path / "q"), "-q"], capture_output=True, text=True)
+    loud = subprocess.run([*args, str(tmp_path / "l")], capture_output=True, text=True)
+    assert quiet.returncode == loud.returncode == 0
+    assert quiet.stderr == ""
+    assert "Processing Event" in loud.stderr
