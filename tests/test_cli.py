@@ -112,3 +112,13 @@ def test_tqdm_disable_environment_variable_is_honoured(tmp_path):
     )
     assert run.returncode == 0
     assert "Processing" not in run.stderr
+
+
+def test_cli_gzip_level(tmp_path, capsys):
+    _write_meds(tmp_path / "meds")
+    args = [str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q"]
+    assert main([*args, "--gzip-level", "9"]) == 0
+    assert (tmp_path / "out" / "part-00000.nt.gz").read_bytes()[8] == 2  # XFL of level 9
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--gzip-level", "0"])
+    assert exc.value.code == 2

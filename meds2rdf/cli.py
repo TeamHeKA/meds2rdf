@@ -82,6 +82,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-gzip", action="store_true", help="write plain .nt files instead of .nt.gz"
     )
     parser.add_argument(
+        "--gzip-level",
+        type=int,
+        default=6,
+        choices=range(1, 10),
+        metavar="LEVEL",
+        help="gzip compression level, 1 (fastest) to 9 (smallest) (default: 6)",
+    )
+    parser.add_argument(
         "--batch-size",
         type=int,
         default=default_batch,
@@ -127,7 +135,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         show_progress=not args.quiet,
         base_iri=args.base_iri,
     )
-    sink = NTriplesSink(args.output, batch_size=args.batch_size, gzip_mode=not args.no_gzip)
+    sink = NTriplesSink(
+        args.output,
+        batch_size=args.batch_size,
+        gzip_mode=not args.no_gzip,
+        compresslevel=args.gzip_level,
+    )
     try:
         MedsRDFConverter(args.meds_root).convert(sink=sink, cfg=cfg)
     except (FileNotFoundError, ValueError) as err:

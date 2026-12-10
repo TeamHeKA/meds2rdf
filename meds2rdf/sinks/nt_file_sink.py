@@ -60,6 +60,10 @@ class NTriplesSink(TripleSink):
         Number of triples to buffer before calling `flush`.
     gzip_mode:
         If True, open the destination file using gzip compression.
+    compresslevel:
+        gzip compression level, from 1 (fastest) to 9 (smallest files). The
+        default, 6, is gzip's own default: about three times faster than 9
+        for files only slightly larger.
 
     Notes
     -----
@@ -76,13 +80,17 @@ class NTriplesSink(TripleSink):
         output_dir: Path,
         batch_size: int = 200_000,
         gzip_mode: bool = True,
+        compresslevel: int = 6,
     ):
+        if not 1 <= compresslevel <= 9:
+            raise ValueError(f"compresslevel must be between 1 and 9, not {compresslevel}")
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
         self.batch_size = batch_size
         self.max_triples_per_file = 1_000_000
         self.gzip_mode = gzip_mode
+        self.compresslevel = compresslevel
 
         self._buffer: list[Triple] = []
         self._file_index = 0
@@ -110,7 +118,9 @@ class NTriplesSink(TripleSink):
         file_path = self._build_filename()
 
         if self.gzip_mode:
-            self._file = gzip.open(file_path, "wt", encoding="utf-8")
+            self._file = gzip.open(
+                file_path, "wt", encoding="utf-8", compresslevel=self.compresslevel
+            )
         else:
             self._file = open(file_path, "w", encoding="utf-8")
 

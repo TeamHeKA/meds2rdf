@@ -228,6 +228,7 @@ meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --n
 | `-m, --mode` | `base` (default), `partial` or `full` |
 | `--base-iri IRI` | namespace of the generated instances (default `https://teamheka.github.io/meds-data/`) |
 | `--no-gzip` | write `.nt` instead of `.nt.gz` |
+| `--gzip-level LEVEL` | gzip compression level, 1 (fastest) to 9 (smallest files); default 6 |
 | `--batch-size N` | rows mapped per batch (default 256,000) |
 | `-q, --quiet` | hide progress bars |
 

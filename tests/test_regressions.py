@@ -484,3 +484,20 @@ def test_output_has_no_duplicates_and_does_not_depend_on_batch_size(tmp_path):
         outputs.append(lines)
 
     assert outputs[0] == outputs[1] == outputs[2]
+
+
+def test_gzip_level_defaults_to_6_and_is_configurable(tmp_path):
+    """Part files were compressed at level 9, about three times slower than level 6."""
+
+    def write(out, **kwargs):
+        sink = NTriplesSink(out, **kwargs)
+        sink.add(URIRef("urn:s"), URIRef("urn:p"), Literal("o"))
+        sink.close()
+        return (out / "part-00000.nt.gz").read_bytes()
+
+    # byte 8 of a gzip header (XFL): 2 for level 9, 4 for level 1, 0 otherwise
+    assert write(tmp_path / "default")[8] == 0
+    assert write(tmp_path / "level9", compresslevel=9)[8] == 2
+    assert write(tmp_path / "level1", compresslevel=1)[8] == 4
+    with pytest.raises(ValueError):
+        NTriplesSink(tmp_path / "bad", compresslevel=0)
