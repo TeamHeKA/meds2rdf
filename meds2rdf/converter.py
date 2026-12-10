@@ -99,6 +99,12 @@ class MedsRDFConverter:
             sink.close()
 
     def _convert(self, sink: TripleSink, cfg: Config) -> None:
+        # Check every requested part first, so that a missing one fails the
+        # conversion before the events, which can take hours, are written.
+        for schema, (relative, what) in _PARTS.items():
+            if schema in cfg.schemas:
+                raise_if_not_exist(self.meds_root / relative, what)
+
         dataset_uri: URIRef | None = None
         base = Namespace(cfg.base_iri)
 
@@ -174,6 +180,15 @@ class MedsRDFConverter:
                     sink=sink,
                     provenance=dataset_uri,
                 )
+
+
+# Requested part -> its path in a MEDS dataset, and its name in errors
+_PARTS = {
+    MEDSSchema.DATASET_METADATA: ("metadata/dataset.json", "dataset metadata"),
+    MEDSSchema.CODES: ("metadata/codes.parquet", "code metadata"),
+    MEDSSchema.SPLITS: ("metadata/subject_splits.parquet", "subject splits"),
+    MEDSSchema.LABELS: ("labels", "labels folder"),
+}
 
 
 def _distinct(files: list[Path], column: str) -> list:

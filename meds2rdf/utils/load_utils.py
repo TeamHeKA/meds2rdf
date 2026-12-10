@@ -65,12 +65,10 @@ def map_on_load(
                 pbar.update(len(batch))
 
 
-def raise_if_not_exist(path: Path):
+def raise_if_not_exist(path: Path, what: str = "file"):
+    """Raise FileNotFoundError naming `what` (the part of the MEDS dataset) if `path` is missing."""
     if not path.exists():
-        raise FileNotFoundError(
-            f"{path.name.capitalize()} not found at: {path}.\n"
-            f"You set 'include_{path.name}=True', but it does not exist."
-        )
+        raise FileNotFoundError(f"MEDS {what} not found: {path} does not exist")
 
 
 def count_rows(files):

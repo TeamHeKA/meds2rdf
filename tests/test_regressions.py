@@ -249,8 +249,9 @@ def test_nt_sink_removes_part_files_of_an_earlier_run(tmp_path):
 
 
 def test_converter_closes_the_sink_when_conversion_fails(tmp_path):
-    _write_meds(tmp_path / "meds")  # no metadata/codes.parquet
-    with pytest.raises(FileNotFoundError):
+    _write_meds(tmp_path / "meds")
+    (tmp_path / "meds" / "metadata" / "codes.parquet").write_text("not parquet")
+    with pytest.raises(Exception, match="parquet"):  # fails after the events are written
         MedsRDFConverter(tmp_path / "meds").convert(
             NTriplesSink(tmp_path / "out", gzip_mode=True), Config(schemas={MEDSSchema.CODES})
         )
@@ -581,3 +582,13 @@ def test_parallel_conversion_reports_a_worker_failure_and_cleans_up(tmp_path):
             sink=NTriplesSink(out, gzip_mode=False), cfg=Config(workers=2, show_progress=False)
         )
     assert not (out / ".meds2rdf-parts").exists()
+
+
+def test_a_missing_part_fails_before_the_events_are_written(tmp_path):
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)  # no labels folder
+    with pytest.raises(FileNotFoundError, match="labels folder"):
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(tmp_path / "out"), cfg=Config(schemas={MEDSSchema.LABELS})
+        )
+    assert list((tmp_path / "out").iterdir()) == []

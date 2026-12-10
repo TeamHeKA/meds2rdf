@@ -137,3 +137,24 @@ def test_cli_workers(tmp_path):
     with pytest.raises(SystemExit) as exc:
         main([str(tmp_path / "meds"), "-o", str(tmp_path / "x"), "-q", "-j", "0"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("part", "missing", "named"),
+    [
+        ("labels", "labels", "labels folder"),
+        ("codes", "metadata/codes.parquet", "code metadata"),
+        ("splits", "metadata/subject_splits.parquet", "subject splits"),
+    ],
+)
+def test_cli_names_a_missing_requested_part(tmp_path, capsys, part, missing, named):
+    """A missing labels folder gave a raw '[Errno 2] No such file or directory' message."""
+    import shutil
+
+    _write_meds(tmp_path / "meds")
+    target = tmp_path / "meds" / missing
+    shutil.rmtree(target) if target.is_dir() else target.unlink()
+    assert main([str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "-s", part]) == 1
+    err = capsys.readouterr().err
+    assert f"MEDS {named} not found" in err and str(target) in err
+    assert "Errno" not in err
