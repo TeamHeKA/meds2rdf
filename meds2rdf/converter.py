@@ -6,7 +6,6 @@ import json
 import logging
 import multiprocessing
 import shutil
-from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -254,28 +253,19 @@ def _convert_events(
         )
         # spawn: forking a process that runs polars threads can deadlock
         context = multiprocessing.get_context("spawn")
+        jobs = [
+            (path, offset, scratch / f"{k:05d}", sink_options, options)
+            for k, (path, offset) in enumerate(zip(data_files, offsets, strict=True))
+        ]
         try:
-            with ProcessPoolExecutor(max_workers=cfg.workers, mp_context=context) as pool:
-                futures = [
-                    pool.submit(
-                        _convert_events_file,
-                        path,
-                        offset,
-                        scratch / f"{k:05d}",
-                        sink_options,
-                        options,
-                    )
-                    for k, (path, offset) in enumerate(zip(data_files, offsets, strict=True))
-                ]
-                try:
-                    for future in futures:  # in file order
-                        parts, n_rows = future.result()
-                        sink.adopt_parts(parts)
-                        pbar.update(n_rows)
-                except BaseException:
-                    for future in futures:
-                        future.cancel()
-                    raise
+            # Leaving the with block terminates the workers: when one fails, or
+            # on Ctrl-C, the others stop at once instead of finishing their file.
+            with context.Pool(cfg.workers) as pool:
+                for parts, n_rows in pool.imap(_convert_events_job, jobs):  # in file order
+                    sink.adopt_parts(parts)
+                    pbar.update(n_rows)
+                pool.close()
+                pool.join()
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
@@ -298,6 +288,10 @@ def _map_events_file(
             map_event_df(batch, offset + start, dataset_uri, mode, base=base, emit_nodes=False)
         )
     return len(frame)
+
+
+def _convert_events_job(job: tuple) -> tuple[list[Path], int]:
+    return _convert_events_file(*job)
 
 
 def _convert_events_file(
