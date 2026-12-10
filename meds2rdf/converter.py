@@ -7,12 +7,13 @@ import logging
 from functools import partial
 from pathlib import Path
 
+import polars as pl
 from rdflib import Namespace, URIRef
 
 from meds2rdf.config import Config, MEDSSchema
 
 from .mapping.code_mapper import map_code_df
-from .mapping.event_mapper import map_event_df
+from .mapping.event_mapper import map_event_df, map_event_nodes
 from .mapping.label_mapper import map_label_df
 from .mapping.metadata_mapper import map_dataset_metadata_df
 from .mapping.provenance_mapper import map_conversion
@@ -120,7 +121,7 @@ class MedsRDFConverter:
         map_on_load(
             data=load_parquets(data_files),
             entity="Event",
-            map_fn=partial(map_event_df, base=base),
+            map_fn=partial(map_event_df, base=base, emit_nodes=False),
             sink=sink,
             batch_size=cfg.batch_size,
             show_progress=cfg.show_progress,
@@ -129,12 +130,25 @@ class MedsRDFConverter:
             mode=cfg.mode,
         )
 
+        # The subjects and codes the events point to, each written once for
+        # the whole conversion rather than once per batch
+        written_codes: set[URIRef] = set()
+        if data_files:
+            sink.add_many(
+                map_event_nodes(
+                    subject_ids=_distinct(data_files, "subject_id"),
+                    codes=_distinct(data_files, "code"),
+                    written_codes=written_codes,
+                    base=base,
+                )
+            )
+
         # 3. Codes
         if MEDSSchema.CODES in cfg.schemas:
             map_on_load(
                 data=load_parquets([self.meds_root / "metadata" / "codes.parquet"]),
                 entity="Code",
-                map_fn=partial(map_code_df, base=base),
+                map_fn=partial(map_code_df, base=base, written_codes=written_codes),
                 sink=sink,
                 batch_size=cfg.batch_size,
                 show_progress=cfg.show_progress,
@@ -165,3 +179,10 @@ class MedsRDFConverter:
                     sink=sink,
                     provenance=dataset_uri,
                 )
+
+
+def _distinct(files: list[Path], column: str) -> list:
+    """Distinct non-null values of a column across files, in order of first appearance."""
+    frame = pl.concat([pl.scan_parquet(f).select(column) for f in files])
+    values = frame.drop_nulls().unique(maintain_order=True).collect(engine="streaming")
+    return values.to_series().to_list()

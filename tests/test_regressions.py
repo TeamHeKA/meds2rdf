@@ -462,3 +462,25 @@ else:
 """
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
+
+
+def test_output_has_no_duplicates_and_does_not_depend_on_batch_size(tmp_path):
+    """Code, subject and split nodes used to be written once per batch, so a
+    graph had duplicate triples and its content depended on the batch size."""
+    from test_converter import write_meds_dataset
+
+    meds = tmp_path / "meds"
+    write_meds_dataset(meds)
+
+    outputs = []
+    for batch_size in (1, 2, 256_000):
+        out = tmp_path / f"out_{batch_size}"
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(out, batch_size=batch_size, gzip_mode=False),
+            cfg=Config(schemas=MEDSSchema.all(), batch_size=batch_size, show_progress=False),
+        )
+        lines = [line for part in sorted(out.glob("part-*.nt")) for line in part.open()]
+        assert len(lines) == len(set(lines)), f"duplicates with batch_size={batch_size}"
+        outputs.append(lines)
+
+    assert outputs[0] == outputs[1] == outputs[2]

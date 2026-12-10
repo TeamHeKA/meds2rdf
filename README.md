@@ -559,7 +559,8 @@ A practical starting point for `batch_size` is between `100_000` and `500_000` r
 
 The same MEDS dataset converted with the same meds2rdf version and options gives the same
 triples: input files are read in sorted order, and IRIs are derived from the data, never
-generated at random.
+generated at random. Each triple is written once, so the output does not depend on
+`batch_size` either.
 
 Every graph also describes the conversion that produced it, with W3C PROV-O terms:
 
@@ -579,7 +580,6 @@ artifacts. In particular, record:
 * the MEDS dataset version;
 * the selected `MEDSSchema` components;
 * the selected `SemanticMode`;
-* the conversion `batch_size`, where relevant;
 * the RDF output format.
 
 For example:
