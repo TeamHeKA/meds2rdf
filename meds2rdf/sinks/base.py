@@ -66,6 +66,15 @@ class TripleSink(ABC):
         without new triples should be a no-op.
         """
 
+    def start_new_part(self) -> None:
+        """Write the next triples into a new part, for sinks that write parts.
+
+        The converter calls it at the start and end of each data file, so
+        that a conversion split across processes gives the same parts. The
+        default does nothing.
+        """
+        return None
+
     def close(self) -> None:
         """Optional cleanup and final flush.
 

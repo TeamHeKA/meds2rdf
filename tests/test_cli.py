@@ -52,7 +52,7 @@ def test_cli_schema_selection_and_plain_nt(tmp_path):
     args = [str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "--no-gzip"]
     assert main([*args, "--schemas", "labels"]) == 0
     g = _graph(tmp_path / "out")
-    assert [p.suffix for p in (tmp_path / "out").iterdir()] == [".nt"]
+    assert {p.suffix for p in (tmp_path / "out").iterdir()} == {".nt"}
     assert (None, RDF.type, MEDS.LabelSample) in g
     assert (None, RDF.type, MEDS.SubjectSplit) not in g
 
@@ -121,4 +121,19 @@ def test_cli_gzip_level(tmp_path, capsys):
     assert (tmp_path / "out" / "part-00000.nt.gz").read_bytes()[8] == 2  # XFL of level 9
     with pytest.raises(SystemExit) as exc:
         main([*args, "--gzip-level", "0"])
+    assert exc.value.code == 2
+
+
+def test_cli_workers(tmp_path):
+    _write_meds(tmp_path / "meds")
+    pl.DataFrame({"subject_id": [3], "code": ["LAB//C"]}).write_parquet(
+        tmp_path / "meds" / "data" / "1.parquet"
+    )
+    for n in ("1", "2"):
+        assert main([str(tmp_path / "meds"), "-o", str(tmp_path / n), "-q", "-j", n]) == 0
+    one = {p.name: gzip.open(p).read() for p in (tmp_path / "1").iterdir()}
+    two = {p.name: gzip.open(p).read() for p in (tmp_path / "2").iterdir()}
+    assert one == two
+    with pytest.raises(SystemExit) as exc:
+        main([str(tmp_path / "meds"), "-o", str(tmp_path / "x"), "-q", "-j", "0"])
     assert exc.value.code == 2

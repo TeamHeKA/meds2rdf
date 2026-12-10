@@ -4,6 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import multiprocessing
+import shutil
+from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -20,12 +23,14 @@ from .mapping.provenance_mapper import map_conversion
 from .mapping.split_mapper import map_split_df
 from .namespace import MEDS_INSTANCES
 from .sinks.base import TripleSink
+from .sinks.nt_file_sink import NTriplesSink
 from .utils.load_utils import (
     count_rows,
     load_json,
     load_parquets,
     load_task_labels_files,
     map_on_load,
+    progress_bar,
     raise_if_not_exist,
 )
 
@@ -118,17 +123,7 @@ class MedsRDFConverter:
         # 2. Events. Files are read in sorted order: event IRIs number the rows
         # across files, so the order must not depend on the file system.
         data_files = sorted((self.meds_root / "data").rglob("*.parquet"))
-        map_on_load(
-            data=load_parquets(data_files),
-            entity="Event",
-            map_fn=partial(map_event_df, base=base, emit_nodes=False),
-            sink=sink,
-            batch_size=cfg.batch_size,
-            show_progress=cfg.show_progress,
-            provenance=dataset_uri,
-            total_rows=count_rows(data_files),
-            mode=cfg.mode,
-        )
+        _convert_events(data_files, sink, cfg, dataset_uri)
 
         # The subjects and codes the events point to, each written once for
         # the whole conversion rather than once per batch
@@ -186,3 +181,97 @@ def _distinct(files: list[Path], column: str) -> list:
     frame = pl.concat([pl.scan_parquet(f).select(column) for f in files])
     values = frame.drop_nulls().unique(maintain_order=True).collect(engine="streaming")
     return values.to_series().to_list()
+
+
+def _convert_events(
+    data_files: list[Path], sink: TripleSink, cfg: Config, dataset_uri: URIRef | None
+) -> None:
+    """Write the events of the data files, in this process or in `cfg.workers` processes.
+
+    Each data file gets its own parts, and its rows are numbered from the
+    rows of the files before it, so the output is the same either way.
+    """
+    rows = [count_rows([f]) for f in data_files]
+    offsets = [sum(rows[:k]) for k in range(len(rows))]
+    options = (cfg.batch_size, cfg.mode, cfg.base_iri, dataset_uri)
+
+    with progress_bar(sum(rows), "Processing Event", cfg.show_progress) as pbar:
+        if cfg.workers == 1 or len(data_files) < 2:
+            for path, offset in zip(data_files, offsets, strict=True):
+                sink.start_new_part()
+                pbar.update(_map_events_file(path, offset, sink, *options))
+            sink.start_new_part()
+            return
+
+        if not isinstance(sink, NTriplesSink):
+            raise ValueError("Config.workers > 1 needs an NTriplesSink")
+        scratch = sink.output_dir / ".meds2rdf-parts"
+        shutil.rmtree(scratch, ignore_errors=True)
+        sink_options = (
+            sink.batch_size,
+            sink.gzip_mode,
+            sink.compresslevel,
+            sink.max_triples_per_file,
+        )
+        # spawn: forking a process that runs polars threads can deadlock
+        context = multiprocessing.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=cfg.workers, mp_context=context) as pool:
+                futures = [
+                    pool.submit(
+                        _convert_events_file,
+                        path,
+                        offset,
+                        scratch / f"{k:05d}",
+                        sink_options,
+                        options,
+                    )
+                    for k, (path, offset) in enumerate(zip(data_files, offsets, strict=True))
+                ]
+                try:
+                    for future in futures:  # in file order
+                        parts, n_rows = future.result()
+                        sink.adopt_parts(parts)
+                        pbar.update(n_rows)
+                except BaseException:
+                    for future in futures:
+                        future.cancel()
+                    raise
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _map_events_file(
+    path: Path,
+    offset: int,
+    sink: TripleSink,
+    batch_size: int,
+    mode,
+    base_iri: str,
+    dataset_uri: URIRef | None,
+) -> int:
+    """Write the events of one data file, numbered from `offset`; return its number of rows."""
+    base = Namespace(base_iri)
+    frame = pl.read_parquet(path)
+    for start in range(0, len(frame), batch_size):
+        batch = frame.slice(start, batch_size)
+        sink.add_many(
+            map_event_df(batch, offset + start, dataset_uri, mode, base=base, emit_nodes=False)
+        )
+    return len(frame)
+
+
+def _convert_events_file(
+    path: Path, offset: int, out_dir: Path, sink_options: tuple, options: tuple
+) -> tuple[list[Path], int]:
+    """Worker process: write the events of one data file as part files in `out_dir`."""
+    batch_size, gzip_mode, compresslevel, max_triples_per_file = sink_options
+    sink = NTriplesSink(
+        out_dir, batch_size=batch_size, gzip_mode=gzip_mode, compresslevel=compresslevel
+    )
+    sink.max_triples_per_file = max_triples_per_file
+    try:
+        n_rows = _map_events_file(path, offset, sink, *options)
+    finally:
+        sink.close()
+    return sorted(out_dir.glob("part-*")), n_rows

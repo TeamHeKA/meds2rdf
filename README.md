@@ -230,6 +230,7 @@ meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --n
 | `--no-gzip` | write `.nt` instead of `.nt.gz` |
 | `--gzip-level LEVEL` | gzip compression level, 1 (fastest) to 9 (smallest files); default 6 |
 | `--batch-size N` | rows mapped per batch (default 256,000) |
+| `-j, --workers N` | processes converting the data files in parallel (default 1) |
 | `-q, --quiet` | hide progress bars |
 
 A part requested with `--schemas` but missing from the dataset is an error (exit code 1).
@@ -490,6 +491,7 @@ cfg = Config(
 | `mode`          | Semantic representation of event relationships | `SemanticMode.BASE`                      |
 | `show_progress` | Show a progress bar for each exported part     | `True`                                   |
 | `base_iri`      | Namespace of the generated instance IRIs       | `"https://teamheka.github.io/meds-data/"` |
+| `workers`       | Processes converting the data files in parallel (more than 1 needs an `NTriplesSink`) | `1` |
 
 ### Choosing a base IRI
 
@@ -553,6 +555,22 @@ For large datasets:
 * Use `GraphSink` primarily when direct in-memory graph access is required, such as testing or interactive analysis.
 
 A practical starting point for `batch_size` is between `100_000` and `500_000` records, although the appropriate value depends on dataset characteristics and the target environment.
+
+### Converting data files in parallel
+
+A MEDS dataset stores its events in several files under `data/` (shards). With
+`workers` (`-j` on the command line) greater than 1, they are converted by that many
+processes at once:
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/ -j 8
+```
+
+Each process holds one data file in memory, so memory use grows with the number of
+workers and the size of the data files. Each data file gets its own part files, and the
+parts are written in the same order with the same content for any number of workers: the
+output of `-j 8` is identical to that of `-j 1`. Parallel conversion needs an
+`NTriplesSink`; a `GraphSink` lives in the memory of one process.
 
 ---
 

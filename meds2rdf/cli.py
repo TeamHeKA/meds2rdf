@@ -96,6 +96,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help=f"rows mapped per batch (default: {default_batch:_})",
     )
+    parser.add_argument(
+        "-j",
+        "--workers",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "processes converting the data files in parallel; each holds one data file "
+            "in memory, and the output is the same for any N (default: 1)"
+        ),
+    )
     parser.add_argument("-q", "--quiet", action="store_true", help="hide progress bars")
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     return parser
@@ -117,6 +128,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1")
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
     try:
         normalize_base_iri(args.base_iri)
     except ValueError as err:
@@ -134,6 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         mode=SemanticMode[args.mode.upper()],
         show_progress=not args.quiet,
         base_iri=args.base_iri,
+        workers=args.workers,
     )
     sink = NTriplesSink(
         args.output,

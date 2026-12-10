@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import gzip
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TextIO
 
 from rdflib import Literal, URIRef
 
@@ -48,8 +50,10 @@ class NTriplesSink(TripleSink):
         part-00002.nt.gz
         ...
 
-    Rotation occurs after `max_triples_per_file`. It buffers triples
-    to reduce syscall overhead and to increase throughput.
+    Rotation occurs after `max_triples_per_file`, and at each call of
+    `start_new_part`. A part file is created when its first triple is
+    written, so no part file is empty. It buffers triples to reduce syscall
+    overhead and to increase throughput.
 
     Parameters
     ----------
@@ -95,13 +99,11 @@ class NTriplesSink(TripleSink):
         self._buffer: list[Triple] = []
         self._file_index = 0
         self._triples_in_current_file = 0
-        self._file = None
+        self._file: TextIO | None = None
 
         for stale in self.output_dir.iterdir():
             if stale.is_file() and _PART_FILE.fullmatch(stale.name):
                 stale.unlink()
-
-        self._open_new_file()
 
     # --------------------------------------------------
     # File handling
@@ -111,21 +113,26 @@ class NTriplesSink(TripleSink):
         suffix = ".nt.gz" if self.gzip_mode else ".nt"
         return self.output_dir / f"part-{self._file_index:05d}{suffix}"
 
-    def _open_new_file(self):
-        if self._file:
-            self._file.close()
+    def _open_new_file(self) -> TextIO:
+        self._close_file()
 
         file_path = self._build_filename()
 
+        file: TextIO
         if self.gzip_mode:
-            self._file = gzip.open(
-                file_path, "wt", encoding="utf-8", compresslevel=self.compresslevel
-            )
+            file = gzip.open(file_path, "wt", encoding="utf-8", compresslevel=self.compresslevel)
         else:
-            self._file = open(file_path, "w", encoding="utf-8")
+            file = open(file_path, "w", encoding="utf-8")
 
+        self._file = file
         self._triples_in_current_file = 0
         self._file_index += 1
+        return file
+
+    def _close_file(self):
+        if self._file:
+            self._file.close()
+            self._file = None
 
     # --------------------------------------------------
     # Sink API
@@ -145,20 +152,34 @@ class NTriplesSink(TripleSink):
         if not self._buffer:
             return
 
-        if not self._file:
-            raise FileExistsError("There was an error during file opening.")
-
+        file = self._file
         for s, p, o in self._buffer:
-            # Rotate lazily, before writing, so no empty trailing part is left.
-            if self._triples_in_current_file >= self.max_triples_per_file:
-                self._open_new_file()
+            # Open lazily, before writing, so no part file is left empty.
+            if file is None or self._triples_in_current_file >= self.max_triples_per_file:
+                file = self._open_new_file()
 
-            self._file.write(f"{s.n3()} {p.n3()} {_nt(o)} .\n")
+            file.write(f"{s.n3()} {p.n3()} {_nt(o)} .\n")
             self._triples_in_current_file += 1
 
         self._buffer.clear()
 
+    def start_new_part(self) -> None:
+        """Write the next triples into a new part file."""
+        self.flush()
+        self._close_file()
+
+    def adopt_parts(self, parts: list[Path]) -> None:
+        """Move part files written elsewhere into the output folder, in order.
+
+        They become the next parts, after the triples written so far, and the
+        triples written next go to a new part. The files must be on the same
+        file system as the output folder.
+        """
+        self.start_new_part()
+        for part in parts:
+            os.replace(part, self._build_filename())
+            self._file_index += 1
+
     def close(self) -> None:
         self.flush()
-        if self._file:
-            self._file.close()
+        self._close_file()

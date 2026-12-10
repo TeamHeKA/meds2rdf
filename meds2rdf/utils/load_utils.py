@@ -19,6 +19,19 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------
 
 
+def progress_bar(total: int | None, desc: str, show_progress: bool = True) -> tqdm:
+    """A progress bar of rows; hidden when `show_progress` is False or TQDM_DISABLE is set."""
+    return tqdm(
+        total=total,
+        desc=desc,
+        dynamic_ncols=True,
+        unit="rows",
+        # only force the bar off: otherwise tqdm keeps its defaults, which
+        # honour the TQDM_DISABLE environment variable
+        **({} if show_progress else {"disable": True}),
+    )
+
+
 def map_on_load(
     data: Generator[pl.LazyFrame, Any, None],
     map_fn,
@@ -40,15 +53,7 @@ def map_on_load(
     # total_rows = data.select(pl.len()).collect(engine="streaming")[0, 0]
     # num_slices = math.ceil(total_rows / batch_size)
 
-    with tqdm(
-        total=total_rows,
-        desc=f"Processing {entity}",
-        dynamic_ncols=True,
-        unit="rows",
-        # only force the bar off: otherwise tqdm keeps its defaults, which
-        # honour the TQDM_DISABLE environment variable
-        **({} if show_progress else {"disable": True}),
-    ) as pbar:
+    with progress_bar(total_rows, f"Processing {entity}", show_progress) as pbar:
         for f in data:
             for batch in f.collect(engine="streaming").iter_slices(n_rows=batch_size):
                 if batch.is_empty():
