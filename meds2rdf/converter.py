@@ -141,6 +141,7 @@ class MedsRDFConverter:
                 map_fn=map_split_df,
                 sink=sink,
                 batch_size=cfg.batch_size,
+                provenance=dataset_uri,
             )
 
         # 5. Labels, one task at a time: each label records its task
@@ -152,4 +153,5 @@ class MedsRDFConverter:
                     map_fn=partial(map_label_df, task=task),
                     batch_size=cfg.batch_size,
                     sink=sink,
+                    provenance=dataset_uri,
                 )

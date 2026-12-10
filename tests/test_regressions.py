@@ -333,3 +333,22 @@ def test_labels_record_their_task(tmp_path, caplog):
     assert (URIRef(MEDS_INSTANCES["label/task_a/1_0"]), DCTERMS.isPartOf, tasks["task_a"]) in g
     assert (URIRef(MEDS_INSTANCES["label/task%20b/1_0"]), DCTERMS.isPartOf, tasks["task b"]) in g
     assert "loose.parquet" in caplog.text
+
+
+def test_splits_and_labels_link_to_the_dataset(tmp_path):
+    from rdflib import PROV
+
+    meds = tmp_path / "meds"
+    _write_meds_files(meds)
+    (meds / "metadata" / "dataset.json").write_text('{"dataset_name": "demo"}')
+    pl.DataFrame({"subject_id": [1, 2], "split": ["train", "held_out"]}).write_parquet(
+        meds / "metadata" / "subject_splits.parquet"
+    )
+    cfg = Config(schemas={MEDSSchema.DATASET_METADATA, MEDSSchema.SPLITS, MEDSSchema.LABELS})
+    g = Graph().parse(data=_convert_to_text(meds, tmp_path / "out", cfg), format="nt")
+    dataset = g.value(None, RDF.type, MEDS.DatasetMetadata)
+    labels = set(g.subjects(RDF.type, MEDS.LabelSample))
+    assert labels and all((lbl, PROV.wasDerivedFrom, dataset) in g for lbl in labels)
+    for sid in (1, 2):
+        subject = URIRef(MEDS_INSTANCES[f"subject/{sid}"])
+        assert (subject, PROV.wasDerivedFrom, dataset) in g
