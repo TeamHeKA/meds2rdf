@@ -1,4 +1,4 @@
-import uuid
+import hashlib
 from collections.abc import Generator
 
 import polars as pl
@@ -51,6 +51,13 @@ _column_list_dict = {
 }
 
 
+def _derived_uri(kind: str, dataset_uri: URIRef) -> URIRef:
+    """IRI of a node that belongs to the dataset (license, distribution, ETL),
+    derived from the dataset IRI so that it is the same on every run."""
+    digest = hashlib.sha256(str(dataset_uri).encode()).hexdigest()[:16]
+    return URIRef(MEDS_INSTANCES[f"{kind}/{digest}"])
+
+
 def map_dataset_metadata_df(
     df: pl.DataFrame, offset: int, dataset_uri: URIRef, mode=None
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
@@ -85,14 +92,14 @@ def map_dataset_metadata_df(
 
     # ---- License ----
     if "license" in _dict and _dict["license"][0] is not None:
-        license_uri = URIRef(MEDS_INSTANCES[f"dataset_license/{uuid.uuid4()}"])
+        license_uri = _derived_uri("dataset_license", dataset_uri)
         yield (license_uri, RDF.type, DCT.LicenseDocument)
         yield (license_uri, RDFS.label, to_literal(_dict["license"][0], XSD.string))
         yield (dataset_uri, DCT.license, license_uri)
 
     # ---- Distribution ----
     if (location := _first(_dict, "location_uri")) is not None:
-        dist_uri = URIRef(MEDS_INSTANCES[f"distribution/{uuid.uuid4()}"])
+        dist_uri = _derived_uri("distribution", dataset_uri)
         yield (dist_uri, RDF.type, DCAT.Distribution)
         yield (dist_uri, DCAT.downloadURL, _iri_or_literal(location))
         if (description := _first(_dict, "description_uri")) is not None:
@@ -100,7 +107,7 @@ def map_dataset_metadata_df(
         yield (dataset_uri, DCAT.distribution, dist_uri)
 
     # ---- ETL activity ----
-    activity_uri = URIRef(MEDS_INSTANCES[f"etl/{uuid.uuid4()}"])
+    activity_uri = _derived_uri("etl", dataset_uri)
     yield (activity_uri, RDF.type, PROV.Activity)
     yield (dataset_uri, PROV.wasGeneratedBy, activity_uri)
 

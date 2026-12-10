@@ -1,6 +1,8 @@
 # meds2rdf/converter.py
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -21,9 +23,22 @@ from .utils.load_utils import (
     load_parquets,
     load_task_labels_files,
     map_on_load,
+    raise_if_not_exist,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def dataset_metadata_uri(path: Path) -> URIRef:
+    """IRI of the dataset metadata, derived from the content of dataset.json.
+
+    The same metadata always gets the same IRI, so converting a dataset twice
+    gives the same graph; different metadata gets a different IRI.
+    """
+    raise_if_not_exist(path)
+    canonical = json.dumps(json.loads(path.read_text()), sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode()).hexdigest()[:16]
+    return URIRef(MEDS_INSTANCES[f"dataset_metadata/{digest}"])
 
 
 class MedsRDFConverter:
@@ -80,12 +95,11 @@ class MedsRDFConverter:
 
         # 1. Dataset metadata
         if MEDSSchema.DATASET_METADATA in cfg.schemas:
-            import uuid
-
-            dataset_uri = URIRef(MEDS_INSTANCES[f"dataset_metadata/{uuid.uuid4()}"])
+            metadata_path = self.meds_root / "metadata" / "dataset.json"
+            dataset_uri = dataset_metadata_uri(metadata_path)
 
             map_on_load(
-                data=load_json(self.meds_root / "metadata" / "dataset.json"),
+                data=load_json(metadata_path),
                 map_fn=map_dataset_metadata_df,
                 sink=sink,
                 entity="DatasetMetadata",

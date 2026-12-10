@@ -276,3 +276,34 @@ def test_output_does_not_depend_on_file_listing_order(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "rglob", lambda self, pat: reversed(list(rglob(self, pat))))
     monkeypatch.setattr(Path, "iterdir", lambda self: reversed(list(iterdir(self))))
     assert _convert_to_text(tmp_path / "meds", tmp_path / "b", cfg) == expected
+
+
+def test_conversion_is_reproducible(tmp_path):
+    import json
+
+    meds = tmp_path / "meds"
+    _write_meds_files(meds)
+    metadata = {
+        "dataset_name": "demo",
+        "dataset_version": "1",
+        "etl_name": "etl",
+        "etl_version": "2",
+        "meds_version": "0.4.0",
+        "created_at": "2025-01-01T00:00:00",
+        "license": "CC BY 4.0",
+        "location_uri": "https://example.org/demo",
+    }
+    (meds / "metadata" / "dataset.json").write_text(json.dumps(metadata))
+    cfg = Config(schemas={MEDSSchema.DATASET_METADATA, MEDSSchema.LABELS})
+    first = _convert_to_text(meds, tmp_path / "a", cfg)
+    assert first == _convert_to_text(meds, tmp_path / "b", cfg)
+    # the same metadata, formatted differently, keeps its IRIs
+    (meds / "metadata" / "dataset.json").write_text(json.dumps(metadata, indent=2))
+    assert first == _convert_to_text(meds, tmp_path / "c", cfg)
+    # different metadata gets a different dataset IRI
+    (meds / "metadata" / "dataset.json").write_text(
+        json.dumps({**metadata, "dataset_version": "3"})
+    )
+    dataset = {s for s, _, _ in Graph().parse(data=first, format="nt") if "/dataset_metadata/" in s}
+    other = _convert_to_text(meds, tmp_path / "d", cfg)
+    assert len(dataset) == 1 and next(iter(dataset)) not in other
