@@ -1,5 +1,6 @@
 # tests/test_shacl_validation.py
 import os
+from pathlib import Path
 
 import pytest
 from rdflib import Graph
@@ -21,7 +22,8 @@ def test_neurovasc_conversion(tmp_path):
     Tests that the output RDF graph from MedsRDFConverter conforms to the MEDS SHACL shapes.
     """
 
-    SHACL_SHAPES_URL = "https://raw.githubusercontent.com/TeamHeKA/meds-ontology/refs/tags/v1.0.2/shacl/meds-shapes.ttl"
+    # meds-ontology v1.0.2 shacl/meds-shapes.ttl, kept in tests/data so the tests run offline
+    SHACL_SHAPES = Path(__file__).parent / "data" / "meds-shapes-1.0.2.ttl"
 
     engine = MedsRDFConverter("/path/to/MEDS_cohort")
 
@@ -34,7 +36,7 @@ def test_neurovasc_conversion(tmp_path):
     )
 
     if data_graph is not None:
-        run_shacl_validation(data_graph, SHACL_SHAPES_URL)
+        run_shacl_validation(data_graph, SHACL_SHAPES)
 
     engine.convert(sink=NTriplesSink(tmp_path, gzip_mode=True), cfg=cfg)
 

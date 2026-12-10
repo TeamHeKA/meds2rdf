@@ -129,7 +129,8 @@ mock_labels = [
 ]
 
 # Path to the remote SHACL shapes you want to validate against:
-SHACL_SHAPES_URL = "https://raw.githubusercontent.com/TeamHeKA/meds-ontology/refs/tags/v1.0.2/shacl/meds-shapes.ttl"
+# meds-ontology v1.0.2 shacl/meds-shapes.ttl, kept in tests/data so the tests run offline
+SHACL_SHAPES = Path(__file__).parent / "data" / "meds-shapes-1.0.2.ttl"
 
 
 def fake_task_dir(name: str):
@@ -191,7 +192,7 @@ def test_convert_and_validate_shacl(monkeypatch, tmp_path):
         engine.convert(sink=GraphSink(data_graph), cfg=Config(schemas=MEDSSchema.all()))
 
         if data_graph is not None:
-            run_shacl_validation(data_graph, SHACL_SHAPES_URL)
+            run_shacl_validation(data_graph, SHACL_SHAPES)
 
     # Sanity check — we *have* an rdflib.Graph
     assert isinstance(data_graph, Graph)
