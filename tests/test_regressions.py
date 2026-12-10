@@ -592,3 +592,74 @@ def test_a_missing_part_fails_before_the_events_are_written(tmp_path):
             sink=NTriplesSink(tmp_path / "out"), cfg=Config(schemas={MEDSSchema.LABELS})
         )
     assert list((tmp_path / "out").iterdir()) == []
+
+
+def _write_split_sharded_labels(root):
+    """Labels of one task stored by split, as ACES writes them: labels/<split>/0.parquet."""
+    _write_sharded_meds(root)
+    for split, sids in {"train": [1, 2], "tuning": [3], "held_out": [4]}.items():
+        (root / "labels" / split).mkdir(parents=True)
+        pl.DataFrame({"subject_id": sids, "boolean_value": [True] * len(sids)}).write_parquet(
+            root / "labels" / split / "0.parquet"
+        )
+
+
+def _label_tasks_of(out):
+    from rdflib import RDFS
+    from rdflib.namespace import DCTERMS
+
+    g = _parse_parts(out)
+    labels = set(g.subjects(RDF.type, MEDS.LabelSample))
+    tasks = {
+        str(o): set(g.subjects(DCTERMS.isPartOf, t))
+        for t, o in g.subject_objects(RDFS.label)
+        if "/task/" in str(t)
+    }
+    return labels, tasks
+
+
+def test_label_tasks_name_the_folder_of_each_task(tmp_path):
+    """MEDS leaves the task folder to the user: labels/ split by split held one task,
+    but each split folder was exported as a task named train, tuning or held_out."""
+    meds = tmp_path / "meds"
+    _write_split_sharded_labels(meds)
+    (meds / "tasks" / "mortality" / "30d").mkdir(parents=True)
+    pl.DataFrame({"subject_id": [2], "boolean_value": [False]}).write_parquet(
+        meds / "tasks" / "mortality" / "30d" / "0.parquet"
+    )
+    cfg = Config(
+        label_tasks={"los": "labels", "mortality/30d": meds / "tasks" / "mortality" / "30d"},
+        show_progress=False,
+    )
+    assert MEDSSchema.LABELS in cfg.schemas
+    MedsRDFConverter(meds).convert(sink=NTriplesSink(tmp_path / "out", gzip_mode=False), cfg=cfg)
+
+    labels, tasks = _label_tasks_of(tmp_path / "out")
+    assert set(tasks) == {"los", "mortality/30d"}
+    assert len(tasks["los"]) == 4 and len(tasks["mortality/30d"]) == 1
+    assert labels == tasks["los"] | tasks["mortality/30d"]
+    assert any("/label/mortality%2F30d/2_0" in str(label) for label in labels)
+
+
+def test_split_named_label_folders_are_reported(tmp_path, caplog):
+    meds = tmp_path / "meds"
+    _write_split_sharded_labels(meds)
+    MedsRDFConverter(meds).convert(
+        sink=NTriplesSink(tmp_path / "out", gzip_mode=False),
+        cfg=Config(schemas={MEDSSchema.LABELS}, show_progress=False),
+    )
+    assert "named like splits" in caplog.text and "label_tasks" in caplog.text
+    _, tasks = _label_tasks_of(tmp_path / "out")
+    assert set(tasks) == {"train", "tuning", "held_out"}  # default discovery is unchanged
+
+
+def test_a_missing_label_task_folder_fails_before_the_events(tmp_path):
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)
+    with pytest.raises(FileNotFoundError, match="label folder of task 'los'"):
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(tmp_path / "out"), cfg=Config(label_tasks={"los": "nowhere"})
+        )
+    assert list((tmp_path / "out").iterdir()) == []
+    with pytest.raises(ValueError):
+        Config(label_tasks={})

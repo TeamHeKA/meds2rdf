@@ -63,6 +63,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--labels",
+        action="append",
+        metavar="TASK=DIR",
+        help=(
+            "export the labels of task TASK from folder DIR (relative to MEDS_ROOT unless "
+            "absolute); repeat for several tasks; DIR alone names the task after the folder. "
+            "Without it, each folder in MEDS_ROOT/labels is a task"
+        ),
+    )
+    parser.add_argument(
         "-m",
         "--mode",
         choices=[m.name.lower() for m in SemanticMode],
@@ -122,6 +132,23 @@ def _schemas(names: list[str] | None, meds_root: Path) -> set[MEDSSchema]:
     return {SCHEMAS[name][0] for name in names}
 
 
+def _label_tasks(specs: list[str] | None) -> dict[str, str | Path] | None:
+    """--labels TASK=DIR (or DIR) options -> task name -> folder."""
+    if not specs:
+        return None
+    tasks: dict[str, str | Path] = {}
+    for spec in specs:
+        name, sep, folder = spec.partition("=")
+        if not sep:
+            name, folder = Path(spec).name, spec
+        if not name or not folder:
+            raise ValueError(f"--labels {spec!r}: expected TASK=DIR or DIR")
+        if name in tasks:
+            raise ValueError(f"--labels: task {name!r} is given twice")
+        tasks[name] = folder
+    return tasks
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -130,6 +157,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--batch-size must be at least 1")
     if args.workers < 1:
         parser.error("--workers must be at least 1")
+    try:
+        label_tasks = _label_tasks(args.labels)
+    except ValueError as err:
+        parser.error(str(err))
     try:
         normalize_base_iri(args.base_iri)
     except ValueError as err:
@@ -148,6 +179,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         show_progress=not args.quiet,
         base_iri=args.base_iri,
         workers=args.workers,
+        label_tasks=label_tasks,
     )
     sink = NTriplesSink(
         args.output,

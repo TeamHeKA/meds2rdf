@@ -158,3 +158,23 @@ def test_cli_names_a_missing_requested_part(tmp_path, capsys, part, missing, nam
     err = capsys.readouterr().err
     assert f"MEDS {named} not found" in err and str(target) in err
     assert "Errno" not in err
+
+
+def test_cli_labels_option(tmp_path):
+    from rdflib import RDFS
+
+    _write_meds(tmp_path / "meds", labels=False)
+    for split in ("train", "held_out"):
+        (tmp_path / "meds" / "labels" / split).mkdir(parents=True)
+        pl.DataFrame({"subject_id": [1], "boolean_value": [True]}).write_parquet(
+            tmp_path / "meds" / "labels" / split / "0.parquet"
+        )
+    meds, out = str(tmp_path / "meds"), tmp_path / "out"
+    assert main([meds, "-o", str(out), "-q", "-s", "none", "--labels", "los=labels"]) == 0
+    assert {str(o) for o in _graph(out).objects(None, RDFS.label)} >= {"los"}
+    assert main([meds, "-o", str(out), "-q", "--labels", "labels/train"]) == 0  # named "train"
+    assert "train" in {str(o) for o in _graph(out).objects(None, RDFS.label)}
+    for bad in (["--labels", "=labels"], ["--labels", "a=labels", "--labels", "a=labels"]):
+        with pytest.raises(SystemExit) as exc:
+            main([meds, "-o", str(out), "-q", *bad])
+        assert exc.value.code == 2

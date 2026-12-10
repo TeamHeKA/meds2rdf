@@ -102,8 +102,9 @@ class MedsRDFConverter:
         # Check every requested part first, so that a missing one fails the
         # conversion before the events, which can take hours, are written.
         for schema, (relative, what) in _PARTS.items():
-            if schema in cfg.schemas:
+            if schema in cfg.schemas and not (schema is MEDSSchema.LABELS and cfg.label_tasks):
                 raise_if_not_exist(self.meds_root / relative, what)
+        label_tasks = self._label_tasks(cfg) if MEDSSchema.LABELS in cfg.schemas else []
 
         dataset_uri: URIRef | None = None
         base = Namespace(cfg.base_iri)
@@ -170,7 +171,7 @@ class MedsRDFConverter:
 
         # 5. Labels, one task at a time: each label records its task
         if MEDSSchema.LABELS in cfg.schemas:
-            for task, files in load_task_labels_files(self.meds_root / "labels"):
+            for task, files in label_tasks:
                 map_on_load(
                     data=load_parquets(files),
                     entity=f"Label ({task})",
@@ -181,6 +182,29 @@ class MedsRDFConverter:
                     provenance=dataset_uri,
                 )
 
+    def _label_tasks(self, cfg: Config) -> list[tuple[str, list[Path]]]:
+        """(task name, label files) of each task to export, files in sorted order."""
+        if cfg.label_tasks is None:
+            tasks = load_task_labels_files(self.meds_root / "labels")
+            names = {name for name, _ in tasks}
+            if names and names <= _SPLIT_NAMES:
+                logger.warning(
+                    "The folders of %s are named like splits (%s): if they hold the labels "
+                    "of one task, name it with Config.label_tasks (--labels TASK=labels)",
+                    self.meds_root / "labels",
+                    ", ".join(sorted(names)),
+                )
+            return tasks
+
+        tasks = []
+        for name, folder in cfg.label_tasks.items():
+            path = Path(folder) if Path(folder).is_absolute() else self.meds_root / folder
+            raise_if_not_exist(path, f"label folder of task {name!r}")
+            tasks.append((str(name), sorted(path.rglob("*.parquet"))))
+        return tasks
+
+
+_SPLIT_NAMES = {"train", "tuning", "held_out"}
 
 # Requested part -> its path in a MEDS dataset, and its name in errors
 _PARTS = {

@@ -53,8 +53,9 @@ MEDS2RDF maps the principal components of a MEDS dataset to RDF representations 
 * clinical events;
 * codes and code hierarchies;
 * subject splits;
-* task labels: one directory per task under `labels/`; each label is linked to its task
-  node (`task/<task name>`) with `dct:isPartOf`.
+* task labels: by default one directory per task under `labels/`, or the task folders
+  named with `label_tasks` (see [Task labels](#task-labels)); each label is linked to its
+  task node (`task/<task name>`) with `dct:isPartOf`.
 
 ### Streaming architecture
 
@@ -225,6 +226,7 @@ meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --n
 | --- | --- |
 | `-o, --output DIR` | output folder; part files already there are replaced |
 | `-s, --schemas ...` | `metadata`, `codes`, `splits`, `labels`, `all` or `none` (default: every part found) |
+| `--labels TASK=DIR` | export the labels of task `TASK` from folder `DIR`; repeatable (see [Task labels](#task-labels)) |
 | `-m, --mode` | `base` (default), `partial` or `full` |
 | `--base-iri IRI` | namespace of the generated instances (default `https://teamheka.github.io/meds-data/`) |
 | `--no-gzip` | write `.nt` instead of `.nt.gz` |
@@ -491,7 +493,30 @@ cfg = Config(
 | `mode`          | Semantic representation of event relationships | `SemanticMode.BASE`                      |
 | `show_progress` | Show a progress bar for each exported part     | `True`                                   |
 | `base_iri`      | Namespace of the generated instance IRIs       | `"https://teamheka.github.io/meds-data/"` |
+| `label_tasks`   | Task name -> folder of its label files; setting it exports the labels | `None` (each folder in `labels/`) |
 | `workers`       | Processes converting the data files in parallel (more than 1 needs an `NTriplesSink`) | `1` |
+
+### Task labels
+
+MEDS stores the labels of a task in `$TASK_ROOT/$TASK_NAME/**/*.parquet` and leaves both
+the task root and the task name to the user. By default meds2rdf reads `labels/` as the
+task root: each folder in it is a task, named after the folder.
+
+When the folders are laid out differently, name each task and its folder. A folder is
+relative to the MEDS dataset unless absolute, and every parquet file under it belongs
+to the task. For example, the labels of one task stored by split
+(`labels/train/0.parquet`, `labels/held_out/0.parquet`, ...):
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/ --labels los_48h=labels
+```
+
+```python
+cfg = Config(label_tasks={"los_48h": "labels", "mortality/30d": "/data/tasks/mortality/30d"})
+```
+
+meds2rdf warns when the folders of `labels/` are all named like splits (`train`, `tuning`,
+`held_out`), since they then most likely hold the labels of a single task.
 
 ### Choosing a base IRI
 
