@@ -45,7 +45,9 @@ def map_on_load(
         desc=f"Processing {entity}",
         dynamic_ncols=True,
         unit="rows",
-        disable=not show_progress,
+        # only force the bar off: otherwise tqdm keeps its defaults, which
+        # honour the TQDM_DISABLE environment variable
+        **({} if show_progress else {"disable": True}),
     ) as pbar:
         for f in data:
             for batch in f.collect(engine="streaming").iter_slices(n_rows=batch_size):

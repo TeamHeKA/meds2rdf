@@ -97,3 +97,18 @@ def test_cli_base_iri(tmp_path, capsys):
         main([str(tmp_path / "meds"), "-o", str(out), "--base-iri", "not an iri"])
     assert exit_info.value.code == 2
     assert "--base-iri" in capsys.readouterr().err
+
+
+def test_tqdm_disable_environment_variable_is_honoured(tmp_path):
+    import os
+
+    _write_meds(tmp_path / "meds")
+    env = {**os.environ, "TQDM_DISABLE": "1"}
+    run = subprocess.run(
+        [sys.executable, "-m", "meds2rdf", str(tmp_path / "meds"), "-o", str(tmp_path / "o")],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert run.returncode == 0
+    assert "Processing" not in run.stderr
