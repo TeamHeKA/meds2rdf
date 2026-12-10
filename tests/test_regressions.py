@@ -250,3 +250,29 @@ def test_converter_closes_the_sink_when_conversion_fails(tmp_path):
         data=gzip.open(tmp_path / "out" / "part-00000.nt.gz", "rt").read(), format="nt"
     )
     assert len(set(g.subjects(RDF.type, MEDS.Event))) == 2
+
+
+def _write_meds_files(root):
+    """Two event files and two label files per task, to exercise file ordering."""
+    _write_meds(root)
+    pl.DataFrame({"subject_id": [3], "code": ["C"]}).write_parquet(root / "data" / "1.parquet")
+    pl.DataFrame({"subject_id": [3], "boolean_value": [True]}).write_parquet(
+        root / "labels" / "task_a" / "1.parquet"
+    )
+
+
+def _convert_to_text(meds, out, cfg):
+    MedsRDFConverter(meds).convert(NTriplesSink(out, gzip_mode=False), cfg)
+    return "".join(p.read_text() for p in sorted(out.glob("part-*.nt")))
+
+
+def test_output_does_not_depend_on_file_listing_order(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    _write_meds_files(tmp_path / "meds")
+    cfg = Config(schemas={MEDSSchema.LABELS})
+    expected = _convert_to_text(tmp_path / "meds", tmp_path / "a", cfg)
+    rglob, iterdir = Path.rglob, Path.iterdir
+    monkeypatch.setattr(Path, "rglob", lambda self, pat: reversed(list(rglob(self, pat))))
+    monkeypatch.setattr(Path, "iterdir", lambda self: reversed(list(iterdir(self))))
+    assert _convert_to_text(tmp_path / "meds", tmp_path / "b", cfg) == expected

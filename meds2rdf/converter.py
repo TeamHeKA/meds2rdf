@@ -93,15 +93,17 @@ class MedsRDFConverter:
                 provenance=dataset_uri,
             )
 
-        # 2. Events
+        # 2. Events. Files are read in sorted order: event IRIs number the rows
+        # across files, so the order must not depend on the file system.
+        data_files = sorted((self.meds_root / "data").rglob("*.parquet"))
         map_on_load(
-            data=load_parquets(list((self.meds_root / "data").rglob("*.parquet"))),
+            data=load_parquets(data_files),
             entity="Event",
             map_fn=map_event_df,
             sink=sink,
             batch_size=cfg.batch_size,
             provenance=dataset_uri,
-            total_rows=count_rows(list((self.meds_root / "data").rglob("*.parquet"))),
+            total_rows=count_rows(data_files),
             mode=cfg.mode,
         )
 

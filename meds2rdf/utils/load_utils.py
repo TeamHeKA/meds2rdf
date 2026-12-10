@@ -76,11 +76,12 @@ def load_json(path: Path):
 
 
 def load_task_labels_files(root: Path):
+    """Label files per task directory, tasks and files in sorted order."""
     labels_per_tasks_files = []
-    for task_dir in root.iterdir():
+    for task_dir in sorted(root.iterdir()):
         if not task_dir.is_dir():
             continue
-        files = list(task_dir.rglob("*.parquet"))
+        files = sorted(task_dir.rglob("*.parquet"))
         if not files:
             continue
         labels_per_tasks_files.append(files)
