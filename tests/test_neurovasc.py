@@ -11,9 +11,12 @@ from meds2rdf.sinks.graph_sink import GraphSink
 from meds2rdf.sinks.nt_file_sink import NTriplesSink
 from meds2rdf.utils.rdf_utils import run_shacl_validation
 
+# Folder of the NEUROVASC MEDS dataset (the one holding data/ and metadata/)
+NEUROVASC_MEDS = os.getenv("NEUROVASC_MEDS")
+
 pytestmark = pytest.mark.skipif(
-    os.getenv("GITHUB_ACTIONS") == "true",
-    reason="NEUROVASC dataset is not available in GitHub Actions",
+    not NEUROVASC_MEDS,
+    reason="set NEUROVASC_MEDS to the NEUROVASC MEDS dataset folder to run this test",
 )
 
 
@@ -25,7 +28,7 @@ def test_neurovasc_conversion(tmp_path):
     # meds-ontology v1.0.2 shacl/meds-shapes.ttl, kept in tests/data so the tests run offline
     SHACL_SHAPES = Path(__file__).parent / "data" / "meds-shapes-1.0.2.ttl"
 
-    engine = MedsRDFConverter("/path/to/MEDS_cohort")
+    engine = MedsRDFConverter(NEUROVASC_MEDS)
 
     data_graph = Graph()
     cfg = Config(schemas={MEDSSchema.DATASET_METADATA, MEDSSchema.CODES, MEDSSchema.SPLITS})
