@@ -663,3 +663,27 @@ def test_a_missing_label_task_folder_fails_before_the_events(tmp_path):
     assert list((tmp_path / "out").iterdir()) == []
     with pytest.raises(ValueError):
         Config(label_tasks={})
+
+
+def test_data_files_may_store_ids_and_codes_with_different_types(tmp_path):
+    """The subject and code nodes were collected by concatenating the column of every
+    data file, which failed when files stored it with different types."""
+    meds = tmp_path / "meds"
+    (meds / "data").mkdir(parents=True)
+    pl.DataFrame(
+        {"subject_id": pl.Series([1, 2], dtype=pl.Int64), "code": ["LAB//A", "LAB//B"]}
+    ).write_parquet(meds / "data" / "0.parquet")
+    pl.DataFrame(
+        {
+            "subject_id": pl.Series([2, 3], dtype=pl.Int32),
+            "code": pl.Series(["LAB//B", "LAB//C"], dtype=pl.Categorical),
+        }
+    ).write_parquet(meds / "data" / "1.parquet")
+    MedsRDFConverter(meds).convert(
+        sink=NTriplesSink(tmp_path / "out", gzip_mode=False), cfg=Config(show_progress=False)
+    )
+    g = _parse_parts(tmp_path / "out")
+    assert len(set(g.subjects(RDF.type, MEDS.Subject))) == 3
+    assert len(set(g.subjects(RDF.type, MEDS.Code))) == 3
+    lines = [line for p in sorted((tmp_path / "out").glob("part-*")) for line in p.open()]
+    assert len(lines) == len(set(lines))

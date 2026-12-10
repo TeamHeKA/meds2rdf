@@ -214,11 +214,24 @@ _PARTS = {
 }
 
 
-def _distinct(files: list[Path], column: str) -> list:
-    """Distinct non-null values of a column across files, in order of first appearance."""
-    frame = pl.concat([pl.scan_parquet(f).select(column) for f in files])
-    values = frame.drop_nulls().unique(maintain_order=True).collect(engine="streaming")
-    return values.to_series().to_list()
+def _distinct(files: list[Path], column: str) -> list[str]:
+    """Distinct non-null values of a column across files, as strings, in order of first appearance.
+
+    The files are read one at a time, with the column cast to text: files may
+    store it with different types (Int32 or Int64 subject ids, String or
+    Categorical codes), and only one file's values are held at once.
+    """
+    values: dict[str, None] = {}
+    for f in files:
+        distinct = (
+            pl.scan_parquet(f)
+            .select(pl.col(column).cast(pl.String))
+            .drop_nulls()
+            .unique(maintain_order=True)
+            .collect(engine="streaming")
+        )
+        values.update(dict.fromkeys(distinct.to_series().to_list()))
+    return list(values)
 
 
 def _convert_events(
