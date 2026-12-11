@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -66,6 +67,18 @@ class Config:
         Controls how event relationships are materialized.
     show_progress:
         Show a progress bar for each exported part.
+    label_tasks:
+        The prediction tasks whose labels are exported, as task name -> folder
+        of its label files (every parquet file under it, at any depth), relative
+        to the MEDS dataset unless absolute. MEDS stores each task's labels in
+        $TASK_ROOT/$TASK_NAME/ and leaves both to the user; without
+        `label_tasks`, each folder in labels/ is taken to be a task named after
+        it. Setting it exports the labels.
+    workers:
+        Number of processes converting the event data files in parallel; 1
+        converts them in this process. More than 1 needs an `NTriplesSink`.
+        Each process holds one data file in memory. The output is the same
+        for any number of workers.
     base_iri:
         Namespace of the generated instance IRIs (subjects, events, codes, labels,
         ...). Use one that you control, distinct for each dataset, so that
@@ -79,6 +92,16 @@ class Config:
     mode: SemanticMode = SemanticMode.BASE
     show_progress: bool = True
     base_iri: str = DEFAULT_BASE_IRI
+    workers: int = 1
+    label_tasks: dict[str, str | Path] | None = None
 
     def __post_init__(self) -> None:
+        if self.label_tasks is not None:
+            if not self.label_tasks or any(not str(name) for name in self.label_tasks):
+                raise ValueError(
+                    "label_tasks must name at least one task, and no task may be empty"
+                )
+            self.schemas = set(self.schemas) | {MEDSSchema.LABELS}
         self.base_iri = normalize_base_iri(self.base_iri)
+        if self.workers < 1:
+            raise ValueError(f"workers must be at least 1, not {self.workers}")

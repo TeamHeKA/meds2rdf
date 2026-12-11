@@ -53,8 +53,9 @@ MEDS2RDF maps the principal components of a MEDS dataset to RDF representations 
 * clinical events;
 * codes and code hierarchies;
 * subject splits;
-* task labels: one directory per task under `labels/`; each label is linked to its task
-  node (`task/<task name>`) with `dct:isPartOf`.
+* task labels: by default one directory per task under `labels/`, or the task folders
+  named with `label_tasks` (see [Task labels](#task-labels)); each label is linked to its
+  task node (`task/<task name>`) with `dct:isPartOf`.
 
 ### Streaming architecture
 
@@ -225,10 +226,13 @@ meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --n
 | --- | --- |
 | `-o, --output DIR` | output folder; part files already there are replaced |
 | `-s, --schemas ...` | `metadata`, `codes`, `splits`, `labels`, `all` or `none` (default: every part found) |
+| `--labels TASK=DIR` | export the labels of task `TASK` from folder `DIR`; repeatable (see [Task labels](#task-labels)) |
 | `-m, --mode` | `base` (default), `partial` or `full` |
 | `--base-iri IRI` | namespace of the generated instances (default `https://teamheka.github.io/meds-data/`) |
 | `--no-gzip` | write `.nt` instead of `.nt.gz` |
+| `--gzip-level LEVEL` | gzip compression level, 1 (fastest) to 9 (smallest files); default 6 |
 | `--batch-size N` | rows mapped per batch (default 256,000) |
+| `-j, --workers N` | processes converting the data files in parallel (default 1) |
 | `-q, --quiet` | hide progress bars |
 
 A part requested with `--schemas` but missing from the dataset is an error (exit code 1).
@@ -489,6 +493,30 @@ cfg = Config(
 | `mode`          | Semantic representation of event relationships | `SemanticMode.BASE`                      |
 | `show_progress` | Show a progress bar for each exported part     | `True`                                   |
 | `base_iri`      | Namespace of the generated instance IRIs       | `"https://teamheka.github.io/meds-data/"` |
+| `label_tasks`   | Task name -> folder of its label files; setting it exports the labels | `None` (each folder in `labels/`) |
+| `workers`       | Processes converting the data files in parallel (more than 1 needs an `NTriplesSink`) | `1` |
+
+### Task labels
+
+MEDS stores the labels of a task in `$TASK_ROOT/$TASK_NAME/**/*.parquet` and leaves both
+the task root and the task name to the user. By default meds2rdf reads `labels/` as the
+task root: each folder in it is a task, named after the folder.
+
+When the folders are laid out differently, name each task and its folder. A folder is
+relative to the MEDS dataset unless absolute, and every parquet file under it belongs
+to the task. For example, the labels of one task stored by split
+(`labels/train/0.parquet`, `labels/held_out/0.parquet`, ...):
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/ --labels los_48h=labels
+```
+
+```python
+cfg = Config(label_tasks={"los_48h": "labels", "mortality/30d": "/data/tasks/mortality/30d"})
+```
+
+meds2rdf warns when the folders of `labels/` are all named like splits (`train`, `tuning`,
+`held_out`), since they then most likely hold the labels of a single task.
 
 ### Choosing a base IRI
 
@@ -553,13 +581,30 @@ For large datasets:
 
 A practical starting point for `batch_size` is between `100_000` and `500_000` records, although the appropriate value depends on dataset characteristics and the target environment.
 
+### Converting data files in parallel
+
+A MEDS dataset stores its events in several files under `data/` (shards). With
+`workers` (`-j` on the command line) greater than 1, they are converted by that many
+processes at once:
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/ -j 8
+```
+
+Each process holds one data file in memory, so memory use grows with the number of
+workers and the size of the data files. Each data file gets its own part files, and the
+parts are written in the same order with the same content for any number of workers: the
+output of `-j 8` is identical to that of `-j 1`. Parallel conversion needs an
+`NTriplesSink`; a `GraphSink` lives in the memory of one process.
+
 ---
 
 ## Reproducibility
 
 The same MEDS dataset converted with the same meds2rdf version and options gives the same
 triples: input files are read in sorted order, and IRIs are derived from the data, never
-generated at random.
+generated at random. Each triple is written once, so the output does not depend on
+`batch_size` either.
 
 Every graph also describes the conversion that produced it, with W3C PROV-O terms:
 
@@ -579,7 +624,6 @@ artifacts. In particular, record:
 * the MEDS dataset version;
 * the selected `MEDSSchema` components;
 * the selected `SemanticMode`;
-* the conversion `batch_size`, where relevant;
 * the RDF output format.
 
 For example:

@@ -121,12 +121,21 @@ def _write_meds(root):
         )
 
 
+def _parse_parts(out):
+    """The graph of every part file in `out`, each parsed on its own as N-Triples."""
+    g = Graph()
+    for part in sorted(out.glob("part-*.nt*")):
+        opener = gzip.open if part.suffix == ".gz" else open
+        g.parse(data=opener(part, "rt").read(), format="nt")
+    return g
+
+
 def test_converter_exports_labels_from_task_directories(tmp_path):
     _write_meds(tmp_path / "meds")
     MedsRDFConverter(tmp_path / "meds").convert(
         NTriplesSink(tmp_path / "out", gzip_mode=False), Config(schemas={MEDSSchema.LABELS})
     )
-    g = Graph().parse(tmp_path / "out" / "part-00000.nt", format="nt")
+    g = _parse_parts(tmp_path / "out")
     assert len(set(g.subjects(RDF.type, MEDS.LabelSample))) == 2
 
 
@@ -240,15 +249,14 @@ def test_nt_sink_removes_part_files_of_an_earlier_run(tmp_path):
 
 
 def test_converter_closes_the_sink_when_conversion_fails(tmp_path):
-    _write_meds(tmp_path / "meds")  # no metadata/codes.parquet
-    with pytest.raises(FileNotFoundError):
+    _write_meds(tmp_path / "meds")
+    (tmp_path / "meds" / "metadata" / "codes.parquet").write_text("not parquet")
+    with pytest.raises(Exception, match="parquet"):  # fails after the events are written
         MedsRDFConverter(tmp_path / "meds").convert(
             NTriplesSink(tmp_path / "out", gzip_mode=True), Config(schemas={MEDSSchema.CODES})
         )
-    # the events written before the failure are flushed into a complete gzip file
-    g = Graph().parse(
-        data=gzip.open(tmp_path / "out" / "part-00000.nt.gz", "rt").read(), format="nt"
-    )
+    # the events written before the failure are flushed into complete gzip files
+    g = _parse_parts(tmp_path / "out")
     assert len(set(g.subjects(RDF.type, MEDS.Event))) == 2
 
 
@@ -462,3 +470,220 @@ else:
 """
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
+
+
+def test_output_has_no_duplicates_and_does_not_depend_on_batch_size(tmp_path):
+    """Code, subject and split nodes used to be written once per batch, so a
+    graph had duplicate triples and its content depended on the batch size."""
+    from test_converter import write_meds_dataset
+
+    meds = tmp_path / "meds"
+    write_meds_dataset(meds)
+
+    outputs = []
+    for batch_size in (1, 2, 256_000):
+        out = tmp_path / f"out_{batch_size}"
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(out, batch_size=batch_size, gzip_mode=False),
+            cfg=Config(schemas=MEDSSchema.all(), batch_size=batch_size, show_progress=False),
+        )
+        lines = [line for part in sorted(out.glob("part-*.nt")) for line in part.open()]
+        assert len(lines) == len(set(lines)), f"duplicates with batch_size={batch_size}"
+        outputs.append(lines)
+
+    assert outputs[0] == outputs[1] == outputs[2]
+
+
+def test_gzip_level_defaults_to_6_and_is_configurable(tmp_path):
+    """Part files were compressed at level 9, about three times slower than level 6."""
+
+    def write(out, **kwargs):
+        sink = NTriplesSink(out, **kwargs)
+        sink.add(URIRef("urn:s"), URIRef("urn:p"), Literal("o"))
+        sink.close()
+        return (out / "part-00000.nt.gz").read_bytes()
+
+    # byte 8 of a gzip header (XFL): 2 for level 9, 4 for level 1, 0 otherwise
+    assert write(tmp_path / "default")[8] == 0
+    assert write(tmp_path / "level9", compresslevel=9)[8] == 2
+    assert write(tmp_path / "level1", compresslevel=1)[8] == 4
+    with pytest.raises(ValueError):
+        NTriplesSink(tmp_path / "bad", compresslevel=0)
+
+
+def _write_sharded_meds(root):
+    """A MEDS dataset with three data files of a few events each, plus codes."""
+    (root / "data" / "train").mkdir(parents=True)
+    (root / "data" / "held_out").mkdir(parents=True)
+    (root / "metadata").mkdir()
+    shards = {
+        "train/0.parquet": ([1, 1, 2], ["LAB//A", "LAB//B", "LAB//A"]),
+        "train/1.parquet": ([3, 3], ["LAB//C", "LAB//A"]),
+        "held_out/0.parquet": ([4], ["LAB//B"]),
+    }
+    for name, (sids, codes) in shards.items():
+        pl.DataFrame(
+            {"subject_id": sids, "code": codes, "numeric_value": [1.5] * len(sids)}
+        ).write_parquet(root / "data" / name)
+    pl.DataFrame({"code": ["LAB//A", "LAB//B"], "description": ["a", "b"]}).write_parquet(
+        root / "metadata" / "codes.parquet"
+    )
+
+
+@pytest.mark.parametrize("gzip_mode", [False, True])
+def test_parallel_conversion_writes_the_same_parts_as_sequential(tmp_path, gzip_mode):
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)
+
+    def convert(workers):
+        out = tmp_path / f"out_{workers}_{gzip_mode}"
+        sink = NTriplesSink(out, gzip_mode=gzip_mode)
+        sink.max_triples_per_file = 7  # several parts per data file
+        cfg = Config(schemas={MEDSSchema.CODES}, batch_size=2, show_progress=False, workers=workers)
+        MedsRDFConverter(meds).convert(sink=sink, cfg=cfg)
+        opener = gzip.open if gzip_mode else open
+        return {p.name: opener(p, "rb").read() for p in sorted(out.iterdir())}
+
+    sequential, parallel = convert(1), convert(3)
+    assert len(sequential) > 3
+    assert parallel == sequential  # same part files, same bytes, no scratch folder left
+    lines = [line for data in sequential.values() for line in data.splitlines()]
+    assert len(lines) == len(set(lines))
+    # event IRIs number the rows across the sorted data files
+    events = {line.split()[0] for line in lines if b"/event/" in line.split()[0]}
+    assert len(events) == 6
+    assert any(b"/event/4_0>" in e for e in events)  # held_out/0.parquet sorts first
+
+
+def test_parallel_conversion_needs_an_ntriples_sink(tmp_path):
+    from rdflib import Graph as _Graph
+
+    from meds2rdf import GraphSink
+
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)
+    with pytest.raises(ValueError, match="NTriplesSink"):
+        MedsRDFConverter(meds).convert(
+            sink=GraphSink(_Graph()), cfg=Config(workers=2, show_progress=False)
+        )
+    with pytest.raises(ValueError, match="workers"):
+        Config(workers=0)
+
+
+def test_parallel_conversion_reports_a_worker_failure_and_cleans_up(tmp_path):
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)
+    pl.DataFrame({"subject_id": [9]}).write_parquet(
+        meds / "data" / "train" / "2.parquet"
+    )  # no code
+    out = tmp_path / "out"
+    with pytest.raises(KeyError):
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(out, gzip_mode=False), cfg=Config(workers=2, show_progress=False)
+        )
+    assert not (out / ".meds2rdf-parts").exists()
+
+
+def test_a_missing_part_fails_before_the_events_are_written(tmp_path):
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)  # no labels folder
+    with pytest.raises(FileNotFoundError, match="labels folder"):
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(tmp_path / "out"), cfg=Config(schemas={MEDSSchema.LABELS})
+        )
+    assert list((tmp_path / "out").iterdir()) == []
+
+
+def _write_split_sharded_labels(root):
+    """Labels of one task stored by split, as ACES writes them: labels/<split>/0.parquet."""
+    _write_sharded_meds(root)
+    for split, sids in {"train": [1, 2], "tuning": [3], "held_out": [4]}.items():
+        (root / "labels" / split).mkdir(parents=True)
+        pl.DataFrame({"subject_id": sids, "boolean_value": [True] * len(sids)}).write_parquet(
+            root / "labels" / split / "0.parquet"
+        )
+
+
+def _label_tasks_of(out):
+    from rdflib import RDFS
+    from rdflib.namespace import DCTERMS
+
+    g = _parse_parts(out)
+    labels = set(g.subjects(RDF.type, MEDS.LabelSample))
+    tasks = {
+        str(o): set(g.subjects(DCTERMS.isPartOf, t))
+        for t, o in g.subject_objects(RDFS.label)
+        if "/task/" in str(t)
+    }
+    return labels, tasks
+
+
+def test_label_tasks_name_the_folder_of_each_task(tmp_path):
+    """MEDS leaves the task folder to the user: labels/ split by split held one task,
+    but each split folder was exported as a task named train, tuning or held_out."""
+    meds = tmp_path / "meds"
+    _write_split_sharded_labels(meds)
+    (meds / "tasks" / "mortality" / "30d").mkdir(parents=True)
+    pl.DataFrame({"subject_id": [2], "boolean_value": [False]}).write_parquet(
+        meds / "tasks" / "mortality" / "30d" / "0.parquet"
+    )
+    cfg = Config(
+        label_tasks={"los": "labels", "mortality/30d": meds / "tasks" / "mortality" / "30d"},
+        show_progress=False,
+    )
+    assert MEDSSchema.LABELS in cfg.schemas
+    MedsRDFConverter(meds).convert(sink=NTriplesSink(tmp_path / "out", gzip_mode=False), cfg=cfg)
+
+    labels, tasks = _label_tasks_of(tmp_path / "out")
+    assert set(tasks) == {"los", "mortality/30d"}
+    assert len(tasks["los"]) == 4 and len(tasks["mortality/30d"]) == 1
+    assert labels == tasks["los"] | tasks["mortality/30d"]
+    assert any("/label/mortality%2F30d/2_0" in str(label) for label in labels)
+
+
+def test_split_named_label_folders_are_reported(tmp_path, caplog):
+    meds = tmp_path / "meds"
+    _write_split_sharded_labels(meds)
+    MedsRDFConverter(meds).convert(
+        sink=NTriplesSink(tmp_path / "out", gzip_mode=False),
+        cfg=Config(schemas={MEDSSchema.LABELS}, show_progress=False),
+    )
+    assert "named like splits" in caplog.text and "label_tasks" in caplog.text
+    _, tasks = _label_tasks_of(tmp_path / "out")
+    assert set(tasks) == {"train", "tuning", "held_out"}  # default discovery is unchanged
+
+
+def test_a_missing_label_task_folder_fails_before_the_events(tmp_path):
+    meds = tmp_path / "meds"
+    _write_sharded_meds(meds)
+    with pytest.raises(FileNotFoundError, match="label folder of task 'los'"):
+        MedsRDFConverter(meds).convert(
+            sink=NTriplesSink(tmp_path / "out"), cfg=Config(label_tasks={"los": "nowhere"})
+        )
+    assert list((tmp_path / "out").iterdir()) == []
+    with pytest.raises(ValueError):
+        Config(label_tasks={})
+
+
+def test_data_files_may_store_ids_and_codes_with_different_types(tmp_path):
+    """The subject and code nodes were collected by concatenating the column of every
+    data file, which failed when files stored it with different types."""
+    meds = tmp_path / "meds"
+    (meds / "data").mkdir(parents=True)
+    pl.DataFrame(
+        {"subject_id": pl.Series([1, 2], dtype=pl.Int64), "code": ["LAB//A", "LAB//B"]}
+    ).write_parquet(meds / "data" / "0.parquet")
+    pl.DataFrame(
+        {
+            "subject_id": pl.Series([2, 3], dtype=pl.Int32),
+            "code": pl.Series(["LAB//B", "LAB//C"], dtype=pl.Categorical),
+        }
+    ).write_parquet(meds / "data" / "1.parquet")
+    MedsRDFConverter(meds).convert(
+        sink=NTriplesSink(tmp_path / "out", gzip_mode=False), cfg=Config(show_progress=False)
+    )
+    g = _parse_parts(tmp_path / "out")
+    assert len(set(g.subjects(RDF.type, MEDS.Subject))) == 3
+    assert len(set(g.subjects(RDF.type, MEDS.Code))) == 3
+    lines = [line for p in sorted((tmp_path / "out").glob("part-*")) for line in p.open()]
+    assert len(lines) == len(set(lines))

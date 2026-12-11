@@ -28,10 +28,11 @@ def map_split_df(
     This is fully streaming and suitable for large datasets.
     """
 
-    # ---- Emit global split definitions once ----
-    for split_name, split_uri in _split_dict.items():
-        yield (split_uri, RDF.type, MEDS.SubjectSplit)
-        yield (split_uri, MEDS.splitName, Literal(split_name))
+    # ---- Emit global split definitions once, with the first batch ----
+    if offset == 0:
+        for split_name, split_uri in _split_dict.items():
+            yield (split_uri, RDF.type, MEDS.SubjectSplit)
+            yield (split_uri, MEDS.splitName, Literal(split_name))
 
     # ---- Precompute column indices ----
     col_idx = {name: i for i, name in enumerate(df.columns)}

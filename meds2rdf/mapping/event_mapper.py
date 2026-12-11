@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 
 import polars as pl
 from rdflib import Literal, Namespace, URIRef
@@ -7,7 +7,7 @@ from rdflib.namespace import PROV, RDF, XSD
 from meds2rdf.config import SemanticMode
 
 from ..namespace import MEDS, MEDS_INSTANCES
-from ..utils.rdf_utils import code_predicate_name, double_literal, generate_code
+from ..utils.rdf_utils import code_predicate_name, double_literal, generate_code, generate_code_uri
 
 
 def map_event_df(
@@ -16,11 +16,17 @@ def map_event_df(
     dataset_uri: URIRef | None = None,
     mode=SemanticMode.BASE,
     base: Namespace = MEDS_INSTANCES,
+    emit_nodes: bool = True,
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
     """
     Yield triples for a batch of events.
     Optimized for large DataFrames (500k+ rows).
     Avoids to_list() materialization.
+
+    With ``emit_nodes`` (the default) the batch also yields the triples of
+    the subject and code nodes its events point to, once per batch. The
+    converter passes ``emit_nodes=False`` and writes those nodes once for
+    the whole conversion with `map_event_nodes`.
     """
 
     # ---- Precompute column indices (O(n_cols), done once) ----
@@ -43,7 +49,7 @@ def map_event_df(
         subject_uri = URIRef(base[f"subject/{sid}"])
 
         # ---- Deduplicate subjects per batch ----
-        if sid not in seen_subjects:
+        if emit_nodes and sid not in seen_subjects:
             seen_subjects.add(sid)
             yield (subject_uri, RDF.type, MEDS.Subject)
             yield (subject_uri, MEDS.subjectId, Literal(str(sid), datatype=XSD.string))
@@ -72,11 +78,13 @@ def map_event_df(
 
         # ---- Cached code generation ----
         # Code node triples are emitted once per batch, not once per event.
-        if code_str not in code_cache:
-            code_cache[code_str] = generate_code(code_str=code_str, base=base)
-            yield from code_cache[code_str][1]
-
-        code_uri, _ = code_cache[code_str]
+        if (code_uri := code_cache.get(code_str)) is None:
+            if emit_nodes:
+                code_uri, node_triples = generate_code(code_str=code_str, base=base)
+                yield from node_triples
+            else:
+                code_uri = generate_code_uri(code_str, base=base)
+            code_cache[code_str] = code_uri
 
         yield (event_uri, MEDS.hasCode, code_uri)
 
@@ -103,3 +111,27 @@ def map_event_df(
                     MEDS.textValue,
                     Literal(str(text_val), datatype=XSD.string),
                 )
+
+
+def map_event_nodes(
+    subject_ids: Iterable,
+    codes: Iterable[str],
+    written_codes: set[URIRef],
+    base: Namespace = MEDS_INSTANCES,
+) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
+    """Yield the triples of the subject and code nodes that events point to.
+
+    Each subject id and code should be given once. Code IRIs already in
+    ``written_codes`` are skipped, and the IRIs written are added to it, so
+    the codes metadata written next does not repeat them.
+    """
+    for sid in subject_ids:
+        subject_uri = URIRef(base[f"subject/{sid}"])
+        yield (subject_uri, RDF.type, MEDS.Subject)
+        yield (subject_uri, MEDS.subjectId, Literal(str(sid), datatype=XSD.string))
+
+    for code_str in codes:
+        code_uri, node_triples = generate_code(code_str=code_str, base=base)
+        if code_uri not in written_codes:
+            written_codes.add(code_uri)
+            yield from node_triples

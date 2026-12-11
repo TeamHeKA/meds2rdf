@@ -52,7 +52,7 @@ def test_cli_schema_selection_and_plain_nt(tmp_path):
     args = [str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "--no-gzip"]
     assert main([*args, "--schemas", "labels"]) == 0
     g = _graph(tmp_path / "out")
-    assert [p.suffix for p in (tmp_path / "out").iterdir()] == [".nt"]
+    assert {p.suffix for p in (tmp_path / "out").iterdir()} == {".nt"}
     assert (None, RDF.type, MEDS.LabelSample) in g
     assert (None, RDF.type, MEDS.SubjectSplit) not in g
 
@@ -112,3 +112,69 @@ def test_tqdm_disable_environment_variable_is_honoured(tmp_path):
     )
     assert run.returncode == 0
     assert "Processing" not in run.stderr
+
+
+def test_cli_gzip_level(tmp_path, capsys):
+    _write_meds(tmp_path / "meds")
+    args = [str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q"]
+    assert main([*args, "--gzip-level", "9"]) == 0
+    assert (tmp_path / "out" / "part-00000.nt.gz").read_bytes()[8] == 2  # XFL of level 9
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--gzip-level", "0"])
+    assert exc.value.code == 2
+
+
+def test_cli_workers(tmp_path):
+    _write_meds(tmp_path / "meds")
+    pl.DataFrame({"subject_id": [3], "code": ["LAB//C"]}).write_parquet(
+        tmp_path / "meds" / "data" / "1.parquet"
+    )
+    for n in ("1", "2"):
+        assert main([str(tmp_path / "meds"), "-o", str(tmp_path / n), "-q", "-j", n]) == 0
+    one = {p.name: gzip.open(p).read() for p in (tmp_path / "1").iterdir()}
+    two = {p.name: gzip.open(p).read() for p in (tmp_path / "2").iterdir()}
+    assert one == two
+    with pytest.raises(SystemExit) as exc:
+        main([str(tmp_path / "meds"), "-o", str(tmp_path / "x"), "-q", "-j", "0"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("part", "missing", "named"),
+    [
+        ("labels", "labels", "labels folder"),
+        ("codes", "metadata/codes.parquet", "code metadata"),
+        ("splits", "metadata/subject_splits.parquet", "subject splits"),
+    ],
+)
+def test_cli_names_a_missing_requested_part(tmp_path, capsys, part, missing, named):
+    """A missing labels folder gave a raw '[Errno 2] No such file or directory' message."""
+    import shutil
+
+    _write_meds(tmp_path / "meds")
+    target = tmp_path / "meds" / missing
+    shutil.rmtree(target) if target.is_dir() else target.unlink()
+    assert main([str(tmp_path / "meds"), "-o", str(tmp_path / "out"), "-q", "-s", part]) == 1
+    err = capsys.readouterr().err
+    assert f"MEDS {named} not found" in err and str(target) in err
+    assert "Errno" not in err
+
+
+def test_cli_labels_option(tmp_path):
+    from rdflib import RDFS
+
+    _write_meds(tmp_path / "meds", labels=False)
+    for split in ("train", "held_out"):
+        (tmp_path / "meds" / "labels" / split).mkdir(parents=True)
+        pl.DataFrame({"subject_id": [1], "boolean_value": [True]}).write_parquet(
+            tmp_path / "meds" / "labels" / split / "0.parquet"
+        )
+    meds, out = str(tmp_path / "meds"), tmp_path / "out"
+    assert main([meds, "-o", str(out), "-q", "-s", "none", "--labels", "los=labels"]) == 0
+    assert {str(o) for o in _graph(out).objects(None, RDFS.label)} >= {"los"}
+    assert main([meds, "-o", str(out), "-q", "--labels", "labels/train"]) == 0  # named "train"
+    assert "train" in {str(o) for o in _graph(out).objects(None, RDFS.label)}
+    for bad in (["--labels", "=labels"], ["--labels", "a=labels", "--labels", "a=labels"]):
+        with pytest.raises(SystemExit) as exc:
+            main([meds, "-o", str(out), "-q", *bad])
+        assert exc.value.code == 2
