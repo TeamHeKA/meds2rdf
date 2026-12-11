@@ -1,7 +1,6 @@
 # tests/test_shacl_validation.py
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import polars as pl
 from rdflib import Graph
@@ -129,69 +128,39 @@ mock_labels = [
 ]
 
 # Path to the remote SHACL shapes you want to validate against:
-SHACL_SHAPES_URL = "https://raw.githubusercontent.com/TeamHeKA/meds-ontology/refs/tags/v1.0.2/shacl/meds-shapes.ttl"
+# meds-ontology v1.0.2 shacl/meds-shapes.ttl, kept in tests/data so the tests run offline
+SHACL_SHAPES = Path(__file__).parent / "data" / "meds-shapes-1.0.2.ttl"
 
 
-def fake_task_dir(name: str):
-    task = MagicMock(spec=Path)
-    task.is_dir.return_value = True
-    task.name = name
-    task.rglob.return_value = [Path("dummy/path/labels/task1/train/file.parquet")]
+def write_meds_dataset(root: Path) -> None:
+    """Write the mock data as a MEDS dataset under `root`."""
+    (root / "data" / "train").mkdir(parents=True)
+    (root / "metadata").mkdir()
+    (root / "labels" / "task1").mkdir(parents=True)
 
-    return task
-
-
-def _fake_task_dir(name):
-    p = MagicMock(spec=Path)
-    p.is_dir.return_value = True
-    p.name = name
-    p.iterdir.return_value = []  # no splits inside for now
-    p.rglob.return_value = []  # no parquet files
-    return p
-
-
-def gen_data(data):
-    yield data.lazy()
+    pl.DataFrame(mock_data).with_columns(pl.col("time").str.to_datetime()).write_parquet(
+        root / "data" / "train" / "0.parquet"
+    )
+    pl.DataFrame(mock_codes).write_parquet(root / "metadata" / "codes.parquet")
+    pl.DataFrame(mock_splits).write_parquet(root / "metadata" / "subject_splits.parquet")
+    pl.DataFrame(mock_labels).with_columns(
+        pl.col("prediction_time").str.to_datetime()
+    ).write_parquet(root / "labels" / "task1" / "0.parquet")
+    with open(root / "metadata" / "dataset.json", "w", encoding="utf-8") as f:
+        json.dump(mock_dataset_metadata, f, indent=4, ensure_ascii=False)
 
 
-def test_convert_and_validate_shacl(monkeypatch, tmp_path):
+def test_convert_and_validate_shacl(tmp_path):
     """
     Tests that the output RDF graph from MedsRDFConverter conforms to the MEDS SHACL shapes.
     """
-    with (
-        patch("pathlib.Path.exists", return_value=True),
-        patch("pathlib.Path.iterdir") as mock_iterdir,
-        # patch("polars.scan_parquet") as mock_scan,
-        patch("meds2rdf.converter.load_parquets") as mock_load_parquets,
-    ):
-        mock_iterdir.return_value = [_fake_task_dir("task1")]
+    write_meds_dataset(tmp_path)
 
-        # mock_scan.side_effect = [
-        #     pl.DataFrame(mock_data).lazy(),  # data
-        #     pl.DataFrame(mock_codes).lazy(),  # codes
-        #     pl.DataFrame(mock_splits).lazy(),  # splits
-        #     pl.DataFrame(mock_labels).lazy(),  # labels
-        # ]
-
-        mock_load_parquets.side_effect = [
-            gen_data(pl.DataFrame(mock_data)),
-            gen_data(pl.DataFrame(mock_codes)),
-            gen_data(pl.DataFrame(mock_splits)),
-            gen_data(pl.DataFrame(mock_labels)),
-        ]
-
-        engine = MedsRDFConverter(tmp_path)
-        temp_dir = tmp_path / "metadata"
-        temp_dir.mkdir()
-        with open(temp_dir / "dataset.json", "w", encoding="utf-8") as f:
-            json.dump(mock_dataset_metadata, f, indent=4, ensure_ascii=False)
-
-        data_graph = Graph()
-
-        engine.convert(sink=GraphSink(data_graph), cfg=Config(schemas=MEDSSchema.all()))
-
-        if data_graph is not None:
-            run_shacl_validation(data_graph, SHACL_SHAPES_URL)
+    data_graph = Graph()
+    MedsRDFConverter(tmp_path).convert(
+        sink=GraphSink(data_graph), cfg=Config(schemas=MEDSSchema.all(), show_progress=False)
+    )
+    run_shacl_validation(data_graph, SHACL_SHAPES)
 
     # Sanity check — we *have* an rdflib.Graph
     assert isinstance(data_graph, Graph)

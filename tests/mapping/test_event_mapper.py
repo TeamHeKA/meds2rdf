@@ -64,7 +64,7 @@ def test_map_data_table_adds_event_triples(tmp_path):
         Literal("POS", datatype=XSD.string),
     ) in graph
 
-    code1_uri = URIRef(MEDS_INSTANCES["code/SAMPLE_CODE_1"])
+    code1_uri = URIRef(MEDS_INSTANCES["code/SAMPLE_CODE/1"])
 
     assert (code1_uri, MEDS.codeString, Literal("SAMPLE_CODE//1", datatype=XSD.string)) in graph
     assert (MEDS_INSTANCES["event/1_0"], MEDS.hasCode, code1_uri) in graph
@@ -112,7 +112,7 @@ def test_map_data_table_adds_event_triples_partial_mode(tmp_path):
         Literal("POS", datatype=XSD.string),
     ) in graph
 
-    code1_uri = URIRef(MEDS_INSTANCES["code/SAMPLE_CODE_1"])
+    code1_uri = URIRef(MEDS_INSTANCES["code/SAMPLE_CODE/1"])
 
     assert (code1_uri, MEDS.codeString, Literal("SAMPLE_CODE//1", datatype=XSD.string)) in graph
     assert (MEDS_INSTANCES["event/1_0"], MEDS.hasCode, code1_uri) in graph

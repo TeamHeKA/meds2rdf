@@ -15,15 +15,22 @@ dependencies = [
   "polars-runtime-32>=1.30,<2.0",
   "pyparsing>=3.2.5,<4.0.0",
   "rdflib>=7.5.0,<8.0.0",
-  "pyshacl>=0.30.1,<1.0.0",
   "setuptools>=80.9.0",
   "tqdm>=4.67.3",
   "pyarrow>=25.0.1"
 ]
 
-# Optional development dependencies
+[project.scripts]
+meds2rdf = "meds2rdf.cli:main"
+
 [project.optional-dependencies]
+# SHACL validation of the generated graphs (meds2rdf.utils.run_shacl_validation)
+shacl = [
+  "pyshacl>=0.30.1,<1.0.0",
+]
+# development: tests (including the SHACL tests) and releases
 dev = [
+  "pyshacl>=0.30.1,<1.0.0",
   "pytest>=9.0.2,<10.0.0",
   "python-semantic-release>=9.0.0",
   "build"

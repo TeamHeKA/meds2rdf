@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -11,9 +12,24 @@ from meds2rdf.config import SemanticMode
 
 from ..sinks.base import TripleSink
 
+logger = logging.getLogger(__name__)
+
 # --------------------------------------------------
 # Utilities
 # --------------------------------------------------
+
+
+def progress_bar(total: int | None, desc: str, show_progress: bool = True) -> tqdm:
+    """A progress bar of rows; hidden when `show_progress` is False or TQDM_DISABLE is set."""
+    return tqdm(
+        total=total,
+        desc=desc,
+        dynamic_ncols=True,
+        unit="rows",
+        # only force the bar off: otherwise tqdm keeps its defaults, which
+        # honour the TQDM_DISABLE environment variable
+        **({} if show_progress else {"disable": True}),
+    )
 
 
 def map_on_load(
@@ -25,6 +41,7 @@ def map_on_load(
     provenance: URIRef | None = None,
     total_rows: None | int = None,
     mode: None | SemanticMode = None,
+    show_progress: bool = True,
 ):
     """
     Fully streaming execution.
@@ -36,9 +53,7 @@ def map_on_load(
     # total_rows = data.select(pl.len()).collect(engine="streaming")[0, 0]
     # num_slices = math.ceil(total_rows / batch_size)
 
-    with tqdm(
-        total=total_rows, desc=f"Processing {entity}", dynamic_ncols=True, unit="batch"
-    ) as pbar:
+    with progress_bar(total_rows, f"Processing {entity}", show_progress) as pbar:
         for f in data:
             for batch in f.collect(engine="streaming").iter_slices(n_rows=batch_size):
                 if batch.is_empty():
@@ -47,15 +62,13 @@ def map_on_load(
                 sink.add_many(map_fn(batch, offset, provenance, mode))
 
                 offset += len(batch)
-            pbar.update(offset)
+                pbar.update(len(batch))
 
 
-def raise_if_not_exist(path: Path):
+def raise_if_not_exist(path: Path, what: str = "file"):
+    """Raise FileNotFoundError naming `what` (the part of the MEDS dataset) if `path` is missing."""
     if not path.exists():
-        raise FileNotFoundError(
-            f"{path.name.capitalize()} not found at: {path}.\n"
-            f"You set 'include_{path.name}=True', but it does not exist."
-        )
+        raise FileNotFoundError(f"MEDS {what} not found: {path} does not exist")
 
 
 def count_rows(files):
@@ -75,14 +88,21 @@ def load_json(path: Path):
     yield pl.read_json(path).lazy()
 
 
-def load_task_labels_files(root: Path):
+def load_task_labels_files(root: Path) -> list[tuple[str, list[Path]]]:
+    """(task name, label files) per task directory, tasks and files in sorted order.
+
+    MEDS stores the labels of each task under labels/<task name>/; parquet files
+    directly under labels/ belong to no task and are skipped with a warning.
+    """
     labels_per_tasks_files = []
-    for task_dir in root.iterdir():
+    for task_dir in sorted(root.iterdir()):
         if not task_dir.is_dir():
+            if task_dir.suffix == ".parquet":
+                logger.warning("Skipping %s: labels must be in a task directory", task_dir)
             continue
-        files = list(task_dir.rglob("*.parquet"))
+        files = sorted(task_dir.rglob("*.parquet"))
         if not files:
             continue
-        labels_per_tasks_files.append(files)
+        labels_per_tasks_files.append((task_dir.name, files))
 
     return labels_per_tasks_files

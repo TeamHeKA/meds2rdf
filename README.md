@@ -53,7 +53,9 @@ MEDS2RDF maps the principal components of a MEDS dataset to RDF representations 
 * clinical events;
 * codes and code hierarchies;
 * subject splits;
-* task labels.
+* task labels: by default one directory per task under `labels/`, or the task folders
+  named with `label_tasks` (see [Task labels](#task-labels)); each label is linked to its
+  task node (`task/<task name>`) with `dct:isPartOf`.
 
 ### Streaming architecture
 
@@ -96,7 +98,14 @@ cd meds2rdf
 pip install -e .
 ```
 
-For development and testing dependencies:
+SHACL validation of the generated graphs (`meds2rdf.utils.run_shacl_validation`) needs
+`pyshacl`, an optional dependency:
+
+```bash
+pip install -e ".[shacl]"
+```
+
+For development and testing dependencies (they include `pyshacl`):
 
 ```bash
 pip install -e ".[dev]"
@@ -166,13 +175,13 @@ The conversion API is centered around a `MedsRDFConverter`, a `TripleSink`, and 
 ```python
 from meds2rdf.config import Config, MEDSSchema, SemanticMode
 from meds2rdf.converter import MedsRDFConverter
-from meds2rdf.sinks.ntriples_sink import NTriplesSink
+from meds2rdf.sinks import NTriplesSink
 
 from pathlib import Path
 
 
 sink = NTriplesSink(
-    Path("output/meds.nt.gz"),
+    Path("output/"),  # folder of part-00000.nt.gz, part-00001.nt.gz, ...
     batch_size=100_000,
     gzip_mode=True,
 )
@@ -191,7 +200,42 @@ converter.convert(
 )
 ```
 
-The converter closes the sink when conversion completes.
+The converter closes the sink when conversion completes, also when it fails.
+
+---
+
+## Command line
+
+Installing the package also installs a `meds2rdf` command (also available as `python -m meds2rdf`):
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/
+```
+
+This writes gzip-compressed N-Triples files (`output/part-00000.nt.gz`, ...). Events in
+`data/` are always exported; by default every other part found in the dataset is exported
+too (`metadata/dataset.json`, `metadata/codes.parquet`, `metadata/subject_splits.parquet`,
+`labels/`).
+
+```bash
+# FULL semantic mode, only codes and splits besides the events, plain .nt files
+meds2rdf /path/to/meds_dataset -o output/ --mode full --schemas codes splits --no-gzip
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-o, --output DIR` | output folder; part files already there are replaced |
+| `-s, --schemas ...` | `metadata`, `codes`, `splits`, `labels`, `all` or `none` (default: every part found) |
+| `--labels TASK=DIR` | export the labels of task `TASK` from folder `DIR`; repeatable (see [Task labels](#task-labels)) |
+| `-m, --mode` | `base` (default), `partial` or `full` |
+| `--base-iri IRI` | namespace of the generated instances (default `https://teamheka.github.io/meds-data/`) |
+| `--no-gzip` | write `.nt` instead of `.nt.gz` |
+| `--gzip-level LEVEL` | gzip compression level, 1 (fastest) to 9 (smallest files); default 6 |
+| `--batch-size N` | rows mapped per batch (default 256,000) |
+| `-j, --workers N` | processes converting the data files in parallel (default 1) |
+| `-q, --quiet` | hide progress bars |
+
+A part requested with `--schemas` but missing from the dataset is an error (exit code 1).
 
 ---
 
@@ -438,14 +482,51 @@ cfg = Config(
     schemas=MEDSSchema.all(),
     batch_size=256_000,
     mode=SemanticMode.BASE,
+    base_iri="https://my-hospital.org/meds/cohort-2026/",
 )
 ```
 
-| Parameter    | Description                                    | Default             |
-| ------------ | ---------------------------------------------- | ------------------- |
-| `schemas`    | MEDS components to export                      | `set()`             |
-| `batch_size` | Number of records processed per mapping batch  | `256_000`           |
-| `mode`       | Semantic representation of event relationships | `SemanticMode.BASE` |
+| Parameter       | Description                                    | Default                                  |
+| --------------- | ---------------------------------------------- | ---------------------------------------- |
+| `schemas`       | MEDS components to export                      | `set()`                                  |
+| `batch_size`    | Number of records processed per mapping batch  | `256_000`                                |
+| `mode`          | Semantic representation of event relationships | `SemanticMode.BASE`                      |
+| `show_progress` | Show a progress bar for each exported part     | `True`                                   |
+| `base_iri`      | Namespace of the generated instance IRIs       | `"https://teamheka.github.io/meds-data/"` |
+| `label_tasks`   | Task name -> folder of its label files; setting it exports the labels | `None` (each folder in `labels/`) |
+| `workers`       | Processes converting the data files in parallel (more than 1 needs an `NTriplesSink`) | `1` |
+
+### Task labels
+
+MEDS stores the labels of a task in `$TASK_ROOT/$TASK_NAME/**/*.parquet` and leaves both
+the task root and the task name to the user. By default meds2rdf reads `labels/` as the
+task root: each folder in it is a task, named after the folder.
+
+When the folders are laid out differently, name each task and its folder. A folder is
+relative to the MEDS dataset unless absolute, and every parquet file under it belongs
+to the task. For example, the labels of one task stored by split
+(`labels/train/0.parquet`, `labels/held_out/0.parquet`, ...):
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/ --labels los_48h=labels
+```
+
+```python
+cfg = Config(label_tasks={"los_48h": "labels", "mortality/30d": "/data/tasks/mortality/30d"})
+```
+
+meds2rdf warns when the folders of `labels/` are all named like splits (`train`, `tuning`,
+`held_out`), since they then most likely hold the labels of a single task.
+
+### Choosing a base IRI
+
+Subjects, events, codes, labels and the other generated nodes get IRIs such as
+`<base_iri>subject/1` and `<base_iri>event/1_0`. With the default base, subject 1 of
+every dataset has the same IRI, so merging the graphs of two datasets would join unrelated
+patients. When graphs may be combined or published, set a base IRI that you control and
+that is distinct for each dataset (for example
+`https://my-hospital.org/meds/cohort-2026/` or `urn:my-hospital:meds:cohort-2026:`). The
+ontology terms (`meds:Event`, ...) and external code IRIs (BioPortal) do not change.
 
 The use of a typed configuration object makes conversion settings explicit and reproducible.
 
@@ -500,19 +581,49 @@ For large datasets:
 
 A practical starting point for `batch_size` is between `100_000` and `500_000` records, although the appropriate value depends on dataset characteristics and the target environment.
 
+### Converting data files in parallel
+
+A MEDS dataset stores its events in several files under `data/` (shards). With
+`workers` (`-j` on the command line) greater than 1, they are converted by that many
+processes at once:
+
+```bash
+meds2rdf /path/to/meds_dataset -o output/ -j 8
+```
+
+Each process holds one data file in memory, so memory use grows with the number of
+workers and the size of the data files. Each data file gets its own part files, and the
+parts are written in the same order with the same content for any number of workers: the
+output of `-j 8` is identical to that of `-j 1`. Parallel conversion needs an
+`NTriplesSink`; a `GraphSink` lives in the memory of one process.
+
 ---
 
 ## Reproducibility
 
-For scientific workflows, the conversion configuration should be treated as part of the generated artifact's provenance.
+The same MEDS dataset converted with the same meds2rdf version and options gives the same
+triples: input files are read in sorted order, and IRIs are derived from the data, never
+generated at random. Each triple is written once, so the output does not depend on
+`batch_size` either.
 
-In particular, record:
+Every graph also describes the conversion that produced it, with W3C PROV-O terms:
+
+```turtle
+<meds-data/conversion/…> a prov:Activity ;
+    rdfs:comment "meds2rdf 2.1.0; semantic mode: FULL; parts: events, codes, dataset_metadata, splits" ;
+    prov:wasAssociatedWith <meds-data/software/meds2rdf_2.1.0> ;   # a prov:SoftwareAgent
+    prov:used <https://teamheka.github.io/meds-ontology/1.0.2> ,  # the MEDS ontology version
+              <meds-data/dataset_metadata/…> ;                    # the MEDS dataset (with metadata)
+    prov:wasInformedBy <meds-data/etl/…> .                        # the ETL that built the dataset
+```
+
+For scientific workflows, also keep the conversion configuration alongside the generated
+artifacts. In particular, record:
 
 * the MEDS2RDF version;
 * the MEDS dataset version;
 * the selected `MEDSSchema` components;
 * the selected `SemanticMode`;
-* the conversion `batch_size`, where relevant;
 * the RDF output format.
 
 For example:

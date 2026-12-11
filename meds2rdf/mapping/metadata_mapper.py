@@ -1,13 +1,35 @@
-import uuid
+import hashlib
 from collections.abc import Generator
 
 import polars as pl
-from rdflib import Literal, URIRef
+from rdflib import Literal, Namespace, URIRef
 from rdflib.namespace import DCAT, PROV, RDF, RDFS, XSD
 from rdflib.namespace import DCTERMS as DCT
 
 from ..namespace import MEDS, MEDS_INSTANCES
-from ..utils.rdf_utils import to_literal
+from ..utils.rdf_utils import _encode_iri_chars, is_valid_nt_iri, to_literal
+
+
+def _first(d: dict, key: str):
+    """First value of column `key`, or None when absent or null."""
+    col = d.get(key)
+    if col is None or col.len() == 0:
+        return None
+    return col[0]
+
+
+def _iri_or_literal(value) -> URIRef | Literal:
+    """An absolute IRI as a URIRef (illegal characters percent-encoded), anything
+    else (a local path, a relative reference) as an xsd:anyURI literal.
+
+    rdflib only warns when given an invalid IRI, and the N-Triples sink then fails
+    on it, so the value is checked here.
+    """
+    text = str(value)
+    if is_valid_nt_iri(iri := _encode_iri_chars(text)):
+        return URIRef(iri)
+    return to_literal(text, XSD.anyURI)
+
 
 # Mapping for simple literal properties (dataset-level)
 # NOTE: ETL fields are handled separately (as a prov:Activity)
@@ -29,8 +51,24 @@ _column_list_dict = {
 }
 
 
+def _derived_uri(kind: str, dataset_uri: URIRef, base: Namespace = MEDS_INSTANCES) -> URIRef:
+    """IRI of a node that belongs to the dataset (license, distribution, ETL),
+    derived from the dataset IRI so that it is the same on every run."""
+    digest = hashlib.sha256(str(dataset_uri).encode()).hexdigest()[:16]
+    return URIRef(base[f"{kind}/{digest}"])
+
+
+def etl_activity_uri(dataset_uri: URIRef, base: Namespace = MEDS_INSTANCES) -> URIRef:
+    """IRI of the ETL activity that generated the dataset."""
+    return _derived_uri("etl", dataset_uri, base)
+
+
 def map_dataset_metadata_df(
-    df: pl.DataFrame, offset: int, dataset_uri: URIRef, mode=None
+    df: pl.DataFrame,
+    offset: int,
+    dataset_uri: URIRef,
+    mode=None,
+    base: Namespace = MEDS_INSTANCES,
 ) -> Generator[tuple[URIRef, URIRef, URIRef | Literal], None, None]:
     """
     Yield RDF triples for a DatasetMetadataSchema dict.
@@ -51,52 +89,48 @@ def map_dataset_metadata_df(
 
     # ---- Repeated literal column lists ----
     for field, (prop, dtype) in _column_list_dict.items():
-        if field in _dict and _dict[field].len() > 0:
-            values = _dict[field][0].to_list()
-            for v in values:
-                yield (dataset_uri, prop, to_literal(v, dtype))
+        if field in _dict and _dict[field].len() > 0 and _dict[field][0] is not None:
+            for v in _dict[field][0].to_list():
+                if v is not None:
+                    yield (dataset_uri, prop, to_literal(v, dtype))
 
     # ---- Dataset version ----
     if "dataset_version" in _dict and _dict["dataset_version"][0] is not None:
-        version_uri = URIRef(f"{dataset_uri}_{_dict['dataset_version'][0]}")
+        version_uri = URIRef(f"{dataset_uri}_{_encode_iri_chars(str(_dict['dataset_version'][0]))}")
         yield (dataset_uri, DCT.hasVersion, version_uri)
 
     # ---- License ----
     if "license" in _dict and _dict["license"][0] is not None:
-        license_uri = URIRef(MEDS_INSTANCES[f"dataset_license/{uuid.uuid4()}"])
+        license_uri = _derived_uri("dataset_license", dataset_uri, base)
         yield (license_uri, RDF.type, DCT.LicenseDocument)
         yield (license_uri, RDFS.label, to_literal(_dict["license"][0], XSD.string))
         yield (dataset_uri, DCT.license, license_uri)
 
     # ---- Distribution ----
-    if (location := _dict.get("location_uri")) is not None:
-        dist_uri = URIRef(MEDS_INSTANCES[f"distribution/{uuid.uuid4()}"])
+    if (location := _first(_dict, "location_uri")) is not None:
+        dist_uri = _derived_uri("distribution", dataset_uri, base)
         yield (dist_uri, RDF.type, DCAT.Distribution)
-        try:
-            yield (dist_uri, DCAT.downloadURL, URIRef(location[0]))
-        except Exception:
-            yield (dist_uri, DCAT.downloadURL, to_literal(location[0], XSD.anyURI))
-        if (description := _dict.get("description_uri")) is not None:
-            try:
-                yield (dist_uri, DCAT.accessURL, URIRef(description[0]))
-            except Exception:
-                yield (dist_uri, DCAT.accessURL, to_literal(description[0], XSD.anyURI))
+        yield (dist_uri, DCAT.downloadURL, _iri_or_literal(location))
+        if (description := _first(_dict, "description_uri")) is not None:
+            yield (dist_uri, DCAT.accessURL, _iri_or_literal(description))
         yield (dataset_uri, DCAT.distribution, dist_uri)
 
     # ---- ETL activity ----
-    activity_uri = URIRef(MEDS_INSTANCES[f"etl/{uuid.uuid4()}"])
+    activity_uri = etl_activity_uri(dataset_uri, base)
     yield (activity_uri, RDF.type, PROV.Activity)
     yield (dataset_uri, PROV.wasGeneratedBy, activity_uri)
 
-    if (etl_name := _dict.get("etl_name")) is not None:
-        yield (activity_uri, RDFS.label, to_literal(etl_name[0], XSD.string))
-    if (etl_version := _dict.get("etl_version")) is not None:
-        yield (activity_uri, DCT.hasVersion, URIRef(f"{activity_uri}_{etl_version[0]}"))
+    if (etl_name := _first(_dict, "etl_name")) is not None:
+        yield (activity_uri, RDFS.label, to_literal(etl_name, XSD.string))
+    if (etl_version := _first(_dict, "etl_version")) is not None:
+        yield (
+            activity_uri,
+            DCT.hasVersion,
+            URIRef(f"{activity_uri}_{_encode_iri_chars(str(etl_version))}"),
+        )
 
-    notes = ""
-    if (etl_notes := _dict.get("etl_notes")) is not None:
-        notes = etl_notes[0]
-    if (protocol_notes := _dict.get("protocol_notes")) is not None:
-        notes = "\n\n".join([notes, protocol_notes[0]])
+    notes = "\n\n".join(
+        n for n in (_first(_dict, "etl_notes"), _first(_dict, "protocol_notes")) if n
+    )
     if notes != "":
         yield (activity_uri, RDFS.comment, to_literal(notes, XSD.string))
